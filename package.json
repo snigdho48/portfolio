@@ -22,7 +22,7 @@
     "react-dom": "^19.2.0",
     "react-helmet-async": "^2.0.5",
     "react-icons": "^5.5.0",
-    "react-router-dom": "^7.18.4",
+    "react-router-dom": "^7.18.7",
     "three": "0.170.0"
   },
   "devDependencies": {
