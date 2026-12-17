@@ -10,6 +10,7 @@ export default function SiteNav() {
   const { pathname, hash } = useLocation();
   const onLanding = pathname === "/";
   const [active, setActive] = useState("hero");
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     if (!onLanding) return;
@@ -54,32 +55,36 @@ export default function SiteNav() {
     };  }, [onLanding]);
 
   useEffect(() => {
-    if (hash) {
+    if (hash && !new URLSearchParams(window.location.search).has("project")) {
       const id = hash.replace("#", "");
       const el = document.getElementById(id);
-      if (!scrollNav.toSection(id)) el?.scrollIntoView({ behavior: "smooth" });
+      if (!scrollNav.toSection(id)) el?.scrollIntoView({ behavior: "instant" });
     }
   }, [hash, pathname]);
 
   return (
-    <header className="site-header">
+    <header data-theme={onLanding?"dark":undefined} className="site-header" onKeyDown={e => { if (e.key === "Escape") setExpanded(false) }}>
       <div className="container site-header__inner">
-        <Link to="/" className="brand-mark" aria-label="Snigdho home">
-          Snigdho<span>.</span>
+        <Link to="/#hero" className="brand-mark" onClick={()=>{if (onLanding && hash==="#hero") scrollNav.toSection("hero");}} aria-label="Snigdho home">
+          <img src="/mark.svg" width="42" height="42" alt="Snigdho"/>
         </Link>
 
         {onLanding && (
-          <nav className="site-nav" aria-label="Sections">
+          <nav className={expanded ? "site-nav open" : "site-nav"} aria-label="Sections">
             <ul>
-              {navSections.map((section) => (
+              {navSections.slice(1).map((section) => (
                 <li key={section.id}>
-                  <a
-                    href={`#${section.id}`}
+                  <Link
+                    to={`#${section.id}`}
+                    onClick={() => {
+                      setExpanded(false);
+                      if (hash === "#"+section.id) scrollNav.toSection(section.id);
+                    }}
                     className={`nav-link ${active === section.id ? "is-active" : ""}`}
                     aria-current={active === section.id ? "true" : undefined}
                   >
                     {section.label}
-                  </a>
+                  </Link>
                 </li>
               ))}
             </ul>
@@ -88,7 +93,7 @@ export default function SiteNav() {
 
         <div className="site-header__actions">
           {!onLanding && (
-            <Link to="/#work" className="nav-link">
+            <Link to={"/?project="+encodeURIComponent(pathname.split("/").pop()??"")+"#work"} className="nav-link">
               Work
             </Link>
           )}
@@ -97,7 +102,7 @@ export default function SiteNav() {
             className="nav-link nav-link--cv"
             download
           >
-            CV
+            CV ↓
           </a>
           <kbd className="nav-kbd" title="Command palette">
             Ctrl+K
@@ -105,6 +110,8 @@ export default function SiteNav() {
           <Socials />
           <SoundToggle />
           <ThemeToggle />
+          {onLanding && <button className="menu-toggle" aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}>{expanded ? "Close" : "Menu"}</button>}
         </div>
       </div>
     </header>

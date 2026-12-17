@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { scrollNav } from "@/journey/scrollNav";
 import Seo from "@/components/Seo";
 import {
   JourneyProgressProvider,
@@ -37,6 +38,7 @@ export default function JourneyLanding() {
   return (
     <JourneyProgressProvider>
       <JourneyScroll>
+        <div className="chapter-shutter" aria-hidden="true"><i/><i/></div>
         <Seo path="/" />
         <FlyArriveBridge />
 
@@ -64,7 +66,7 @@ export default function JourneyLanding() {
             <p>
               © {new Date().getFullYear()} {siteConfig.name}
             </p>
-            <a href="#hero">Back to top</a>
+            <a href="#hero" onClick={event=>{if(!event.metaKey && !event.ctrlKey && scrollNav.toSection("hero")) event.preventDefault();}}>Back to top ↑</a>
           </div>
         </footer>
       </JourneyScroll>

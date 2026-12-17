@@ -9,7 +9,7 @@ type Win = Window & { webkitAudioContext?: typeof AudioContext };
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let noise: AudioBuffer | null = null;
-let ambient: { stop: () => void } | null = null;
+let ambient: ReturnType<typeof startAmbient> | null = null;
 let on = false;
 const subs = new Set<() => void>();
 
@@ -55,6 +55,20 @@ function startAmbient(c: AudioContext, out: AudioNode) {
   lp.frequency.value = 240;
   lp.connect(g);
   g.connect(out);
+  // Keep the low fundamental centred. Only the moving air follows the pilot light.
+  const pan = c.createStereoPanner();
+  const air = c.createBufferSource();
+  air.buffer = c.createBuffer(1, 2*c.sampleRate, c.sampleRate);
+  const samples = air.buffer.getChannelData(0);
+  for (let i=0; i<samples.length; i++) samples[i] = Math.random()*2 - 1;
+  air.loop = true;
+  const filter = c.createBiquadFilter();
+  filter.type = "bandpass";
+  const level = c.createGain();
+  level.gain.value = 0;
+  air.connect(filter).connect(level).connect(pan).connect(out);
+  air.start();
+  let next = 0;
   const oscs = [
     { f: 55, t: "sine" as OscillatorType, v: 1 },
     { f: 82.6, t: "sine" as OscillatorType, v: 0.55 },
@@ -78,12 +92,26 @@ function startAmbient(c: AudioContext, out: AudioNode) {
   lg.connect(lp.frequency);
   lfo.start();
   return {
+    steer(x: number, speed: number) {
+      const t = c.currentTime;
+      if (t < next && speed > 0) return;
+      next = t + .03;
+      pan.pan.setTargetAtTime(.74*Math.max(-1,Math.min(1,x)),t,.09);
+      filter.frequency.setTargetAtTime(310+990*speed,t,.13);
+      level.gain.setTargetAtTime(.072*speed,t,speed ? .085 : .2);
+    },
     stop() {
+      air.stop();
+      pan.disconnect();
       oscs.forEach((o) => o.stop());
       lfo.stop();
       g.disconnect();
     },
   };
+}
+
+export function trackSignal(x: number, energy: number) {
+  if (on && Number.isFinite(x)) ambient?.steer(x,Math.min(1,energy));
 }
 
 export function startSound() {

@@ -1,35 +1,58 @@
-import KineticLines from "@/components/KineticLines";
 import { siteConfig } from "@/data/portfolio";
+import { useJourneyProgress } from "./JourneyProgressContext";
+import { scrollNav } from "./scrollNav";
+import { RiArrowDownLine, RiPlayFill, RiMapPin2Line } from "react-icons/ri";
 
-/** Hero overlay: centred wordmark + subtitle over the particle waves. Opacity is driven by CSS vars. */
 export default function StationHero() {
+  const {earthRef} = useJourneyProgress();
   return (
-    <section
-      id="hero"
-      className="journey-station journey-station--hero"
-      aria-label="Introduction"
-    >
-      <div className="journey-station__inner journey-hero">
-        <KineticLines as="h1" className="h1 journey-hero__title" delay={0.05}>
-          SNIGDHO
-        </KineticLines>
-        <p className="journey-hero__sub">
-          <span>{siteConfig.title}</span>
-          <i className="journey-hero__dot" aria-hidden />
-          <span>Full-Stack</span>
-          <i className="journey-hero__dot" aria-hidden />
-          <span>Cloud</span>
-        </p>
+    <section id="hero" className="journey-station journey-station--hero" aria-label="Introduction">
+      <h1 className="orbit-name">MD. Atiquzzaman<span className="journey-sr-only"> Snigdho</span></h1>
+      <div className="signature-caption">
+        <p>{siteConfig.title}<i/>Full-Stack<i/>Cloud</p>
+        <a href="#work" onClick={event => {
+          if (!event.metaKey && !event.ctrlKey && scrollNav.toSection("work")) {
+            event.preventDefault();
+          }
+        }}>Explore work <RiArrowDownLine aria-hidden/></a>
       </div>
-      <a href="#work" className="journey-hero__cue" aria-label="Scroll to work">
-        <span className="journey-hero__cue-ring">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-            <path d="m6 9.5 6 6 6-6" />
-          </svg>
-        </span>
-        <span className="journey-hero__cue-line" />
-        <span className="journey-hero__cue-word">Scroll</span>
-      </a>
+      <div
+        className="earth-drag"
+        aria-hidden="true"
+        onPointerDown={e => {
+          if (e.button !== 0 || !e.isPrimary) return;
+          const earth = earthRef.current;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          earth.pointer = e.pointerId;
+          earth.x = e.clientX;
+          earth.movedAt = e.timeStamp;
+          earth.speed = 0;
+        }}
+        onPointerMove={e => {
+          const earth = earthRef.current;
+          if (earth.pointer !== e.pointerId) return;
+          const dx = (earth.x - e.clientX) / e.currentTarget.clientWidth * .19;
+          const dt = Math.max(8, e.timeStamp - earth.movedAt);
+          earth.turns += dx;
+          earth.speed = Math.max(-.25, Math.min(.25, .55 * earth.speed + .45 * dx * 1000 / dt));
+          earth.movedAt = e.timeStamp;
+          earth.x = e.clientX;
+        }}
+        onLostPointerCapture={e => {
+          const earth = earthRef.current;
+          if (earth.pointer !== e.pointerId) return;
+          earth.pointer = -1;
+          if (e.timeStamp - earth.movedAt > 80) earth.speed = 0;
+        }}
+        onPointerCancel={() => { earthRef.current.speed = 0; }}
+      />
+      <div className="signature-foot">
+        <a href="#contact" onClick={event => {
+          if (!event.metaKey && !event.ctrlKey && scrollNav.toSection("contact")) event.preventDefault();
+        }}><i/>{siteConfig.now.status}</a>
+        <button onClick={()=>window.location.assign("/")} aria-label="Replay opening"><RiPlayFill aria-hidden/> Replay The Signal</button>
+        <span><RiMapPin2Line aria-hidden/> {siteConfig.now.location}</span>
+      </div>
     </section>
   );
 }

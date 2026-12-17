@@ -20,6 +20,7 @@ export default function ScreenshotLightbox({
 }: ScreenshotLightboxProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const touchX = useRef<number|null>(null);
   const image = images[index];
 
   useEffect(() => {
@@ -92,9 +93,17 @@ export default function ScreenshotLightbox({
             aria-label="Previous screenshot"
             disabled={images.length < 2}
           >
-            {"<-"}
+            {"←"}
           </button>
           <img
+            key={image.src}
+            onTouchStart={e=>{touchX.current=e.touches.length===1?e.touches[0].clientX:null;}}
+            onTouchEnd={e=>{
+              if(touchX.current===null||images.length<2)return;
+              const delta=e.changedTouches[0].clientX-touchX.current;
+              touchX.current=null;
+              if(Math.abs(delta)>45) (delta<0?onNext:onPrev)();
+            }}
             src={image.src}
             alt={image.alt}
             width={1280}
@@ -109,7 +118,7 @@ export default function ScreenshotLightbox({
             aria-label="Next screenshot"
             disabled={images.length < 2}
           >
-            {"->"}
+            {"→"}
           </button>
         </div>
 

@@ -1,4 +1,6 @@
-import { Suspense, useEffect } from "react";
+import Optics from "./Optics";
+import { careerFlight } from "./careerFlight";
+import { Suspense, useEffect, useMemo } from "react";
 import { useThree } from "@react-three/fiber";
 import { makeEnvTexture } from "./env";
 
@@ -19,50 +21,56 @@ function Env() {
   return null;
 }
 import { useState } from "react";
-import { EffectComposer, Bloom } from "@react-three/postprocessing";
+import { EffectComposer, Bloom, FXAA } from "@react-three/postprocessing";
+import Signature from "./Signature";
 import CameraRig from "./CameraRig";
-import ParticleWave from "./ParticleWave";
+import OrbitSky from "./OrbitSky";
+import StarFlight from "./StarFlight";
 import CursorGlow3D from "./CursorGlow3D";
 import WorkPanels from "./WorkPanels";
 import ExperienceTimeline from "./ExperienceTimeline";
 import SkillsOrbit from "./SkillsOrbit";
 import AboutCalm from "./AboutCalm";
 import ContactPortal from "./ContactPortal";
-import BloomFlash from "./BloomFlash";
-import TransitionFx from "./TransitionFx";
-import { isLowTier, prefersReducedMotion } from "@/utils/heroCapabilities";
+import { isLowTier } from "@/utils/heroCapabilities";
 
 /**
  * Full journey scene: hero -> work -> experience -> skills -> about -> contact.
  * The 3D world is always the dark charcoal night scene (the HTML overlay is
  * scoped to dark tokens inside the journey track), so it stays readable in
- * both site themes. Everything is unlit (basic/shader materials): glow comes
- * from additive sprites, vertex colours and the bloom pass.
+ * both site themes. The procedural sky surrounds lit, reflective hardware.
  */
 export default function JourneyScene() {
+  const size = useThree(s=>s.size);
+  const crossing = useMemo(()=>careerFlight(size.width,size.height),[size.width,size.height]);
   const [low] = useState(isLowTier);
-  const [calm] = useState(prefersReducedMotion); // reduced motion: no full-screen transition shaders
   return (
     <>
       <color attach="background" args={["#0a0c0f"]} />
       <fog attach="fog" args={["#080b0e", 12, 52]} />
 
       <Env />
-      <CameraRig />
+      <directionalLight position={[6,9,4]} color="#fff1d8" intensity={2.1}/>
+      <directionalLight position={[-7,2,-5]} color="#88c6ff" intensity={2.7}/>
+      <hemisphereLight args={["#c1e5ff","#192333",.34]}/>
+      <CameraRig crossing={crossing} />
+      {/* Resolve the moving antenna before the light trail projects its tip. */}
+      <ContactPortal flight={crossing.contact} />
+      <Signature crossing={crossing} />
       <CursorGlow3D />
-      <ParticleWave />
+      <OrbitSky />
+      <StarFlight />
       <WorkPanels />
       <ExperienceTimeline />
       <SkillsOrbit />
       <AboutCalm />
-      <ContactPortal />
-      {!calm && <BloomFlash />}
-      {!calm && <TransitionFx />}
 
       {!low && (
         <Suspense fallback={null}>
-          <EffectComposer multisampling={4}>
-            <Bloom intensity={0.85} luminanceThreshold={0.62} luminanceSmoothing={0.35} mipmapBlur />
+          <EffectComposer multisampling={0}>
+            <Optics/>
+            <FXAA/>
+            <Bloom intensity={0.41} luminanceThreshold={0.62} luminanceSmoothing={0.35} mipmapBlur />
           </EffectComposer>
         </Suspense>
       )}

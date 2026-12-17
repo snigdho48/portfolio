@@ -1,7 +1,7 @@
 {
-  "name": "snigdho",
+  "name": "snigdho-v6",
   "private": true,
-  "version": "1.0.0",
+  "version": "6.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

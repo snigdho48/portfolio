@@ -9,9 +9,17 @@ export default function StationAbout() {
       aria-label="About"
     >
       <div className="journey-station__inner journey-about">
-        <p className="journey-eyebrow">About</p>
-        <h2 className="journey-h2">The quieter stretch.</h2>
-        <p className="journey-lead journey-lead--wide">{siteConfig.bio}</p>
+        <div className="portrait-orbit">
+          <div className="portrait-frame">
+            <img className="author" src="/snigdho.png" alt={siteConfig.name} loading="lazy" />
+          </div>
+        </div>
+        <div className="profile-heading">
+          <p className="journey-eyebrow">About · Dhaka <span className="ground-coordinates">23.81° N &nbsp; 90.41° E</span></p>
+          <h2 className="journey-h2">{siteConfig.name}</h2>
+        </div>
+        <p className="journey-lead journey-lead--wide">I’m a software engineer based in Dhaka with three years of experience building production backend systems. I build REST APIs and background workers with Python and Django, then follow the data through to React dashboards and Flutter apps. I spend much of my time improving database performance, keeping services reliable and mentoring junior engineers.</p>
+        <details className="method"><summary>How I work</summary>{siteConfig.howIWork.map(line=><p key={line}>{line}</p>)}</details>
         <div className="journey-glass-cards journey-glass-cards--about">
           <article className="journey-glass-card">
             <h3 className="h3">Education</h3>

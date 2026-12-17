@@ -20,6 +20,7 @@ export default function Contact({ embedded = false }: ContactProps) {
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [copied, setCopied] = useState(false);
   const [hp, setHp] = useState("");
 
   const validate = () => {
@@ -30,6 +31,11 @@ export default function Contact({ embedded = false }: ContactProps) {
     if (form.message.trim().length < 10) er.message = "Tell me a little more (at least 10 characters).";
     return er;
   };
+
+  const serviceId = import.meta.env.VITE_EMAILJS_SERVICE_ID;
+  const templateId = import.meta.env.VITE_EMAILJS_TEMPLATE_ID;
+  const publicKey = import.meta.env.VITE_EMAILJS_PUBLIC_KEY;
+  const configured = [serviceId,templateId,publicKey].every(key=>key && !key.startsWith("[PLACEHOLDER"));
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -43,17 +49,8 @@ export default function Contact({ embedded = false }: ContactProps) {
     setIsLoading(true);
     setStatus("idle");
 
-    const serviceId = import.meta.env.VITE_EMAILJS_SERVICE_ID as
-      | string
-      | undefined;
-    const templateId = import.meta.env.VITE_EMAILJS_TEMPLATE_ID as
-      | string
-      | undefined;
-    const publicKey = import.meta.env.VITE_EMAILJS_PUBLIC_KEY as
-      | string
-      | undefined;
-
-    if (!serviceId || !templateId || !publicKey || [serviceId, templateId, publicKey].some((v) => v.startsWith("[PLACEHOLDER"))) {
+    if (!configured || !serviceId || !templateId || !publicKey) {
+      window.location.href = mailtoHref;
       setStatus("unconfigured");
       setIsLoading(false);
       return;
@@ -79,18 +76,23 @@ export default function Contact({ embedded = false }: ContactProps) {
         {!embedded && <p className="eyebrow">Contact</p>}
         <div id={embedded ? undefined : "contact-heading"}>
           {embedded ? (
-            <h2 className="h2">Let&apos;s build the next system.</h2>
+            <h2 className="h2">Let&apos;s talk.</h2>
           ) : (
             <KineticLines as="h2" className="h2">
               {`Let's build the\nnext system.`}
             </KineticLines>
           )}
         </div>
+        {embedded&&<div className="relay-window" aria-hidden="true"/>}
         <p className="section-lead">
-          Prefer email?{" "}
+          
           <a href={`mailto:${siteConfig.email}`}>{siteConfig.email}</a>
+          <button type="button" className="copy" onClick={async () => {
+            try { await navigator.clipboard.writeText(siteConfig.email); setCopied(true); setTimeout(()=>setCopied(false),2000); }
+            catch { window.location.href = mailtoHref; }
+          }}>{copied ? "Copied" : "Copy"}</button>
           <br />
-          {siteConfig.phone}
+          <a href={"tel:"+siteConfig.phone.replace(/\s/g,"")}>{siteConfig.phone}</a>
         </p>
         <div className="contact-links">
           {socialData.map((s) => (
@@ -113,7 +115,7 @@ export default function Contact({ embedded = false }: ContactProps) {
       <form className="contact-form" onSubmit={handleSubmit} noValidate>
         <div className="contact-form__row">
           <div className="field">
-<label className="sr-only" htmlFor="contact-name">
+<label className="field-label" htmlFor="contact-name">
             Name
           </label>
           <input
@@ -131,7 +133,7 @@ export default function Contact({ embedded = false }: ContactProps) {
 {errors.name && (<span id="err-name" className="field-err" role="alert">{errors.name}</span>)}
 </div>
           <div className="field">
-<label className="sr-only" htmlFor="contact-email">
+<label className="field-label" htmlFor="contact-email">
             Email
           </label>
           <input
@@ -151,7 +153,7 @@ export default function Contact({ embedded = false }: ContactProps) {
 </div>
         </div>
         <div className="field">
-<label className="sr-only" htmlFor="contact-subject">
+<label className="field-label" htmlFor="contact-subject">
           Subject
         </label>
         <input
@@ -169,7 +171,7 @@ export default function Contact({ embedded = false }: ContactProps) {
 {errors.subject && (<span id="err-subject" className="field-err" role="alert">{errors.subject}</span>)}
 </div>
         <div className="field">
-<label className="sr-only" htmlFor="contact-message">
+<label className="field-label" htmlFor="contact-message">
           Message
         </label>
         <textarea
@@ -188,8 +190,9 @@ export default function Contact({ embedded = false }: ContactProps) {
 </div>
         <input className="form-hp" tabIndex={-1} autoComplete="off" aria-hidden name="company" value={hp} onChange={(e) => setHp(e.target.value)} />
         
+        {!configured&&<p className="draft-note">Review and send the draft in your email app.</p>}
         <button type="submit" className="btn-primary" disabled={isLoading}>
-          {isLoading ? "Sending..." : "Send message"}
+          {isLoading ? "Sending..." : configured ? "Send message ↗" : "Open email draft ↗"}
         </button>
 
         {status === "success" && (
@@ -204,7 +207,7 @@ export default function Contact({ embedded = false }: ContactProps) {
         )}
         {status === "unconfigured" && (
           <p className="form-status form-status--err" role="alert">
-            Contact form is not wired yet ([PLACEHOLDER] EmailJS keys). <a href={mailtoHref}>Open this message in your email app</a>, or email{" "}
+            If your email app didn’t open, <a href={mailtoHref}>try again</a> or email{" "}
             <a href={`mailto:${siteConfig.email}`}>{siteConfig.email}</a>.
           </p>
         )}

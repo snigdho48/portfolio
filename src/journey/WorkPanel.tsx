@@ -1,5 +1,5 @@
 import { getSoftShadowTex } from "./softShadow";
-import { isCoarsePointer, isLowTier } from "@/utils/heroCapabilities";
+import { isCoarsePointer, isLowTier, prefersReducedMotion } from "@/utils/heroCapabilities";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fx } from "./scrollFx";
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
@@ -7,14 +7,15 @@ import * as THREE from "three";
 import { useJourneyProgress } from "./JourneyProgressContext";
 import { panelPose, type PanelPose, type WorkPanelDatum } from "./workPath";
 import { goToWorkIndex } from "./workScroll";
-import { roundedBorderGeometry, roundedRectGeometry } from "./shapes";
+import { roundedRectGeometry } from "./shapes";
 import { getRadialGlow } from "./glow";
 import { getPanelVignette } from "./panelFx";
-import { TEAL, CYAN } from "./layout";
-import { hwFan, weFlip } from "./transitions";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { chapters } from "@/data/chapters";
+import { projectStage } from "./projectStage";
+import { hwFan, galleryExit } from "./transitions";
+import { stationActive } from "./stationVisibility";
 
-const RIM_FRONT = new THREE.Color("#c9fff6");
-const RIM_BACK = new THREE.Color(TEAL);
 
 const CW = 1280;
 const CH = 800;
@@ -143,7 +144,7 @@ function makePlaceholderTexture(title: string): THREE.CanvasTexture {
  * - everything else is contain-fit with letterboxing on a blurred, darkened backdrop.
  */
 function makeShotTexture(img: HTMLImageElement, aspect: number, framed = false): THREE.CanvasTexture {
-  const W = 1280;
+  const W = isLowTier() ? 864 : 1280;
   const H = Math.round(W / aspect);
   const canvas = document.createElement("canvas");
   canvas.width = W;
@@ -231,7 +232,7 @@ function makeShotTexture(img: HTMLImageElement, aspect: number, framed = false):
   } else if (near) {    const sc = Math.max(W / iw, H / ih);
     ctx.drawImage(img, (W - iw * sc) / 2, (H - ih * sc) / 2, iw * sc, ih * sc);
   } else {
-    const m = 0.03;
+    const m = 0.014;
     const sc = Math.min((W * (1 - 2 * m)) / iw, (H * (1 - 2 * m)) / ih);
     const dw = iw * sc;
     const dh = ih * sc;
@@ -276,6 +277,10 @@ function coverFit(tex: THREE.Texture, aspect: number) {
 
 export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
   const group = useRef<THREE.Group>(null);
+  const tilt = useRef(new THREE.Vector2());
+  const previous = useRef<number | null>(null);
+  const bank = useRef(0);
+  const calm = useMemo(() => prefersReducedMotion(), []);
   const hoverRef = useRef(false);
   const TOUCH = useMemo(() => isCoarsePointer(), []); // no hover on touch: the front panel previews on its own
   const hoverMix = useRef(0);
@@ -293,15 +298,17 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
   const { startFlyTo, flyActiveRef, workIndexRef, pointerRef, progressRef } = useJourneyProgress();
   const { width: w, height: h, index } = data;
 
+  const accent = chapters[data.slug].accent;
+  const stageRef = useRef<THREE.Mesh>(null);
   const geoms = useMemo(
     () => ({
+      rim: roundedRectGeometry(w+.105,h+.105,.212),
+      frame: new RoundedBoxGeometry(w+.17,h+.17,.152,3,.076),
+      stage: projectStage(data.slug,accent),
       screen: roundedRectGeometry(w, h, 0.16),
-      back: roundedRectGeometry(w + 0.1, h + 0.1, 0.19),
-      rim: roundedBorderGeometry(w + 0.1, h + 0.1, 0.2, 0.012),
-      halo: roundedBorderGeometry(w + 0.1, h + 0.1, 0.2, 0.04),
-      bezel: roundedBorderGeometry(w + 0.1, h + 0.1, 0.2, 0.05),
+      back: roundedRectGeometry(w + 0.076, h + 0.076, 0.198),
     }),
-    [w, h],
+    [w, h, data.slug, accent],
   );
   useEffect(
     () => () => Object.values(geoms).forEach((g) => g.dispose()),
@@ -368,7 +375,11 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
     // Hero -> Work: panels arrive ALONG the light path (queued far back on it, sliding forward into place)
     const flying = flyActiveRef.current;
     const fan = flying ? 1 : hwFan(progressRef.current);
-    const o = panelPose(index - workIndexRef.current + (1 - fan) * 3.2, pose.current);
+    const exit = flying ? 0 : galleryExit(progressRef.current);
+    const offset = index - workIndexRef.current + (1 - fan) * 3.2 - exit;
+    const o = panelPose(offset, pose.current);
+    const speed = previous.current === null ? 0 : (previous.current - offset) / Math.max(.001,delta);
+    previous.current = offset;
     if (o.fade <= 0.002) {
       if (g.visible) g.visible = false;
       return;
@@ -388,9 +399,11 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
       }
     }
 
-    hoverMix.current += (((hoverRef.current || TOUCH) && o.front > 0.6 ? 1 : 0) - hoverMix.current) * Math.min(1, delta * 8);
+    const settled = Math.abs(offset) < .12 && Math.abs(speed) < .32;
+    const preview = !calm && (hoverRef.current || TOUCH) && settled;
+    hoverMix.current = THREE.MathUtils.damp(hoverMix.current, preview ? 1 : 0, 7, delta);
     // Hover: short live preview cycling through the project's other screenshots
-    const hot = hoverMix.current > 0.5;
+    const hot = hoverMix.current > .8;
     if (hot && data.altSrcs.length && !altLoading.current) {
       altLoading.current = true;
       data.altSrcs.forEach((src) => {
@@ -405,7 +418,7 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
       const list = altTex.current;
       if (hot && list.length) {
         cycleT.current += delta;
-        if (cycleT.current > 1.1) {
+        if (cycleT.current > 2.8) {
           cycleT.current = 0;
           cycleIdx.current = (cycleIdx.current + 1) % (list.length + 1);
         }
@@ -416,7 +429,6 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
       const want = cycleIdx.current === 0 ? map : (list[cycleIdx.current - 1] ?? map);
       if (scr.map !== want) {
         scr.map = want;
-        scr.needsUpdate = true;
       }
     }
     // Single-screenshot projects: hover gives a slow zoom + pan "live preview" of the same capture
@@ -425,7 +437,7 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
        
       const base = (cur.userData.panBase ??= { rx: cur.repeat.x, ry: cur.repeat.y, ox: cur.offset.x, oy: cur.offset.y });
       const k = hoverMix.current;
-      const z = 1 + 0.2 * k;
+      const z = 1 + 0.065 * k;
       const sx = base.rx - base.rx / z;
       const sy = base.ry - base.ry / z;
       const px = 0.5 + 0.5 * Math.sin(fx.t * 0.8);
@@ -435,41 +447,56 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
     }
     const sh = screenShader.current;
     if (sh) sh.uniforms.uBias.value = dofOn ? (1 - Math.min(1, o.front)) * 2.4 : 0;
-    const t = fx.t;
-    const bob = Math.sin(t * 0.8 + index * 1.7) * 0.07 * (0.4 + 0.6 * o.front);
-    const px = pointerRef.current.x;
-    const py = pointerRef.current.y;
-    // Hero -> Work: panels fly in from depth in a fan; Work -> Experience: they flip edge-on and vanish (shards in TransitionFx)
-    const flip = flying ? 0 : weFlip(progressRef.current);
-    const trMul = (1 - Math.min(1, Math.max(0, (flip - 0.72) / 0.28))) * (0.12 + 0.88 * Math.min(1, fan * 2));
-    g.position.set(o.x, o.y + bob, o.z);
+    // A slight lean carries momentum into the curves, then relaxes at rest.
+    // Keep the centre on the ribbon, even through a direction change.
+    const lean = calm || flying ? 0 : Math.tanh(speed * .46);
+    bank.current = THREE.MathUtils.damp(bank.current, lean, 10, delta);
+    const turn = bank.current;
+    const px = tilt.current.x = THREE.MathUtils.damp(tilt.current.x, calm || TOUCH ? 0 : pointerRef.current.x, 6, delta);
+    const py = tilt.current.y = THREE.MathUtils.damp(tilt.current.y, calm || TOUCH ? 0 : pointerRef.current.y, 6, delta);
+    // The final screen continues down the same outgoing arc as every other project.
+    const trMul = (1 - THREE.MathUtils.smoothstep(exit, .29, .86)) * (flying ? 1 : THREE.MathUtils.smoothstep(progressRef.current,.144,.174));
+    g.position.set(o.x, o.y, o.z);
     g.rotation.set(
-      -py * 0.07 * o.front * (1 + hoverMix.current * 1.1) + Math.sin(t * 0.5 + index) * 0.012,
-      o.rotY + px * 0.1 * o.front * (1 + hoverMix.current * 1.1) + flip * 1.45 * (o.x >= 0 ? 1 : -1),
-      Math.sin(t * 0.6 + index * 2.1) * 0.012,
+      -py * .06 * o.front + turn * .05,
+      o.rotY + px * .085 * o.front - turn * .08,
+      turn * .065 * Math.tanh((offset - 2.5) * .9),
     );
-    g.scale.setScalar(o.scale * (1 + hoverMix.current * 0.035) * (1 - 0.25 * flip));
+    g.scale.setScalar(o.scale * (1 + hoverMix.current * 0.035));
 
     const m = mats.current;
     const fd = o.fade * trMul;
+    const active = flying ? 1 : stationActive(progressRef.current, "work");
     const b = o.bright;
     const fr = o.front;
     const set = (k: string, mul: number) => {
       const mm = m[k];
-      if (mm) mm.userData.mul = mul;
+      if (mm) {
+        mm.userData.mul = mul;
+        // StationGroup runs before the panels, so apply this frame's fade
+        // immediately, including the first frame after a scroll reversal.
+        if (mm.userData.baseOpacity !== undefined) {
+          mm.opacity = mm.userData.baseOpacity * active * mul;
+        }
+      }
     };
     set("glow", fd * (0.4 + 0.4 * fr) * (0.5 + 0.5 * b));
     const nf = phoneRef.current ? 0 : 1; // phone captures: no landscape panel frame
+    const reveal = THREE.MathUtils.smoothstep(fr,.64,.99);
+    if(stageRef.current){
+      stageRef.current.visible = reveal>.005;
+      stageRef.current.scale.y = reveal;
+      stageRef.current.position.y = -h*.5-.11-.37*reveal;
+    }
+    set("stage", fd*reveal);
+    set("frame",fd*nf);
+    set("rim",fd*nf*(.2+.62*fr));
+    set("glass",fd*nf*fr);
     set("back", fd * nf);
     set("screen", fd);
-    set("vig", fd * nf);
-    set("rim", fd * (0.45 * b + 0.55 * fr) * nf);
-    set("halo", fd * (0.25 + 0.5 * fr) * b * nf);
-    set("bezel", fd * (0.45 + 0.55 * b) * nf);
+    set("vig", fd * nf * .25);
     const sm = m.screen as THREE.MeshBasicMaterial | null;
-    if (sm) sm.color.setScalar(phoneRef.current ? 0.7 + 0.3 * b : 0.18 + 0.64 * b);
-    const rm = m.rim as THREE.MeshBasicMaterial | null;
-    if (rm) rm.color.copy(RIM_BACK).lerp(RIM_FRONT, fr);
+    if (sm) sm.color.setScalar(phoneRef.current ? 0.7 + 0.3 * b : 0.09 + 0.87 * b);
   });
 
   const onClick = (e: ThreeEvent<MouseEvent>) => {
@@ -512,48 +539,35 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
     >
       {/* soft teal glow behind the glass */}
       <sprite position={[0, 0, -0.2]} scale={[w * 1.7, h * 1.9, 1]}>
-        <spriteMaterial ref={reg("glow")} map={glow} color={CYAN} transparent opacity={0.1} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
+        <spriteMaterial ref={reg("glow")} map={glow} color={accent} transparent opacity={0.055} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
       </sprite>
       {lite ? null : (
         <sprite position={[0, -h * 0.66, -0.12]} scale={[w * 1.15, h * 0.26, 1]}>
           <spriteMaterial map={getSoftShadowTex()} transparent opacity={0.34} depthWrite={false} fog={false} />
         </sprite>
       )}
+      <mesh ref={stageRef} geometry={geoms.stage} position-z={.01} rotation-x={.22} raycast={()=>null}>
+        <meshStandardMaterial ref={reg("stage")} vertexColors metalness={.38} roughness={.35} transparent depthWrite={false}/>
+      </mesh>
+      <mesh geometry={geoms.frame} position-z={-.112}>
+        <meshStandardMaterial ref={reg("frame")} color="#9ab6c7" metalness={.79} roughness={.22} transparent depthWrite={false}/>
+      </mesh>
+      <mesh geometry={geoms.rim} position-z={-.029}>
+        <meshBasicMaterial ref={reg("rim")} color={accent} transparent depthWrite={false}/>
+      </mesh>
       <mesh geometry={geoms.back} position={[0, 0, -0.02]}>
-        <meshBasicMaterial ref={reg("back")} color="#05080b" transparent opacity={0.96} />
+        <meshBasicMaterial ref={reg("back")} color="#111e24" transparent opacity={1} />
       </mesh>
       <mesh geometry={geoms.screen}>
         <meshBasicMaterial ref={reg("screen")} map={map} color="#ffffff" toneMapped={false} transparent depthWrite={false} alphaTest={phone ? 0.01 : 0} onBeforeCompile={dofCompile} />
       </mesh>
-      {/* brushed-metal bezel + glass sheet (env reflections) */}
-      <mesh geometry={geoms.bezel} position={[0, 0, 0.003]}>
-        <meshPhysicalMaterial ref={reg("bezel")} color="#0c1418" metalness={0.8} roughness={0.4} envMapIntensity={0.6} transparent opacity={1} />
+      <mesh geometry={geoms.screen} position-z={.005}>
+        <meshPhysicalMaterial ref={reg("glass")} color="#a3c8e1" metalness={.83} clearcoat={1} clearcoatRoughness={.14}
+          roughness={.16} envMapIntensity={1.45} transparent opacity={.083} depthWrite={false}/>
       </mesh>
       {/* inner vignette + top-edge glass highlight (no flat veil) */}
       <mesh geometry={geoms.screen} position={[0, 0, 0.008]}>
         <meshBasicMaterial ref={reg("vig")} map={vig} transparent depthWrite={false} toneMapped={false} fog={false} />
-      </mesh>
-      {lite ? null : (
-        <>
-          {/* env-reflective glass sheet over the screen */}
-          <mesh geometry={geoms.screen} position={[0, 0, 0.011]}>
-            <meshPhysicalMaterial color="#ffffff" roughness={0.05} clearcoat={1} clearcoatRoughness={0.04} envMapIntensity={0.7} transparent opacity={0.03} depthWrite={false} />
-          </mesh>
-          {/* subtle chromatic edge: two faint offset rims */}
-          <mesh geometry={geoms.rim} position={[0.012, 0, 0.018]}>
-            <meshBasicMaterial color="#ff4f9a" transparent opacity={0.16} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} fog={false} />
-          </mesh>
-          <mesh geometry={geoms.rim} position={[-0.012, 0, 0.018]}>
-            <meshBasicMaterial color="#3fd4ff" transparent opacity={0.16} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} fog={false} />
-          </mesh>
-        </>
-      )}
-{/* rim light + halo */}
-      <mesh geometry={geoms.rim} position={[0, 0, 0.02]}>
-        <meshBasicMaterial ref={reg("rim")} color={TEAL} transparent opacity={1} toneMapped={false} fog={false} />
-      </mesh>
-      <mesh geometry={geoms.halo} position={[0, 0, 0.002]}>
-        <meshBasicMaterial ref={reg("halo")} color={TEAL} transparent opacity={0.09} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} fog={false} />
       </mesh>
     </group>
   );

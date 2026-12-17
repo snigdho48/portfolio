@@ -9,7 +9,7 @@ export default function StationContact() {
       aria-label="Contact"
     >
       <div className="journey-station__inner journey-contact">
-        <p className="journey-eyebrow">Contact</p>
+        <p className="journey-eyebrow">Contact · Dhaka, Bangladesh</p>
         <Contact embedded />
       </div>
     </section>

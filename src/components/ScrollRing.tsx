@@ -40,7 +40,7 @@ export default function ScrollRing() {
       aria-label="Scroll progress - back to top"
       title="Back to top"
       onClick={() => {
-        if (scrollNav.lenis) scrollNav.to(0);
+        if (scrollNav.lenis) scrollNav.toSection("hero");
         else window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
       }}
     >

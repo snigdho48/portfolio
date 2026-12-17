@@ -38,7 +38,7 @@
     <meta name="twitter:image:alt" content="Snigdho - Software Engineer portfolio" />
     <meta name="twitter:image" content="https://snigdho48.github.io/og-image.webp" />
 
-    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
     <link rel="apple-touch-icon" href="/og-image.webp" />
     <link
       rel="preload"
@@ -71,28 +71,22 @@
           var d = document.documentElement;
           var p = location.pathname;
           if (p !== "/" && p !== "/index.html") return;
-          if (sessionStorage.getItem("snigdho-loader-seen-v2") === "1") return;
-          var gl = false;
-          try {
-            var cv = document.createElement("canvas");
-            gl = !!(cv.getContext("webgl2") || cv.getContext("webgl") || cv.getContext("experimental-webgl"));
-          } catch (_) {}
-          if (!gl) {
-            d.setAttribute("data-loader", "simple");
-            sessionStorage.setItem("snigdho-loader-seen-v2", "1");
-            return;
-          }
-          d.setAttribute("data-loader", "on");
+          if (location.hash || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+          d.dataset.intro = "true";
+          d.dataset.loader = "on";
+          // Keep the cinematic intro from blocking the first meaningful paint.
+          // The React loader has its own 3.6s cap; this is only a last-resort guard.
           setTimeout(function () {
             if (d.getAttribute("data-loader") === "on") {
               d.removeAttribute("data-loader");
               window.dispatchEvent(new Event("loader:done"));
             }
-          }, 6500);
+          }, 5900);
         } catch (_) {}
       })();
     </script>
     <title>Snigdho | Software Engineer</title>
+    <link rel="preload" as="image" crossorigin="anonymous" href="/orbit/earth.jpg" />
   </head>
   <body>
     <div id="root"></div>

@@ -1,17 +1,16 @@
 import * as THREE from "three";
 import { projects } from "@/data/portfolio";
-import { STATION_Z, ndcToLocal, halfH, halfW, smooth } from "./layout";
+import { REF_ASPECT, STATION_Z, ndcToLocal, halfH, halfW, smooth } from "./layout";
 
 /**
- * Seven panels on a curved path receding to the back-left.
+ * Project panels on a curved path receding to the back-left.
  * Authored in screen space (NDC at depth d) so the front panel reads
  * ~48% of a 1440x900 viewport and the chain stays right of the copy column.
  */
 export const PANEL_W = 4.4;
 export const PANEL_H = 2.75;
 
-const DEPTH = [8, 10.2, 12.6, 15.4, 18.6, 22, 26, 30.5];
-export const BRIGHT = [1, 0.74, 0.55, 0.45, 0.38, 0.32, 0.28, 0.25];
+const FRONT_DEPTH = 8;
 
 /** Real screenshots first so the nearest panels are always real captures. */
 export function ordered() {
@@ -45,12 +44,12 @@ export type WorkPanelDatum = {
 export function getWorkPanelData(): WorkPanelDatum[] {
   const list = ordered();
   return list.map((project, i) => {
-    const k = Math.min(i, DEPTH.length - 1);
-    pathAt(DEPTH[k], _p);
-    const position = ndcToLocal(_p.nx, _p.ny, DEPTH[k]);
+    const d = depthForOffset(i);
+    pathAt(d, _p);
+    const position = ndcToLocal(_p.nx, _p.ny, d);
     const rotY = _p.rotY;
-    pathAt(DEPTH[0], _p);
-    const front = ndcToLocal(_p.nx, _p.ny, DEPTH[0]);
+    pathAt(FRONT_DEPTH, _p);
+    const front = ndcToLocal(_p.nx, _p.ny, FRONT_DEPTH);
     const rot0 = _p.rotY;
     const world = front.clone().add(new THREE.Vector3(0, 0, STATION_Z.work));
     const normal = new THREE.Vector3(Math.sin(rot0), 0, Math.cos(rot0));
@@ -68,7 +67,7 @@ export function getWorkPanelData(): WorkPanelDatum[] {
       width: PANEL_W,
       height: PANEL_H,
       rotY,
-      bright: BRIGHT[k],
+      bright: brightness(i),
       index: i,
     };
   });
@@ -83,11 +82,14 @@ const PATH_DX = -0.05;
 const PATH_DY = 0.4;
 const PATH_NDC: Array<[number, number, number]> = [
   [-3.5, 0.35, 80],
-  [-2.2, 0.3, 60],
-  [-1.0, 0.2, 44],
-  [-0.5, 0.02, 34],
-  [-0.28, -0.1, 22],
-  [-0.02, -0.3, 14],
+  [-2.2, 0.20, 60],
+  [-0.16, 0.33, 50],
+  [0.38, 0.34, 46],
+  [0.53, 0.28, 42],
+  [0.39, 0.21, 38],
+  [0.12, 0.17, 34],
+  [-0.105, -0.02, 22],
+  [0.015, -0.3, 14],
   [0.28, -0.52, 9.6],
   [0.6, -0.7, 7.2],
   [0.8, -0.72, 6.0],
@@ -96,13 +98,15 @@ const PATH_NDC: Array<[number, number, number]> = [
   [3.5, -0.82, 4.2],
 ].map(([x, y, d]) => [x + PATH_DX, y + PATH_DY, d] as [number, number, number]);
 
-export function createRibbonCurve(): THREE.CatmullRomCurve3 {
-  // pushed ~0.9 units behind the panels along each view ray (same screen position) so the panels hide it
-  return new THREE.CatmullRomCurve3(
-    PATH_NDC.map(([x, y, d]) => ndcToLocal(x, y, d).multiplyScalar((d + 0.9) / d).setZ(-(d + 0.9))),
-    false,
-    "centripetal",
+// Sample the same path the panels follow. Fitting a second spline after
+// projecting into world space would let the light drift off the bends.
+export function createRibbonCurve() {
+  ensureTable();
+  const line = new THREE.CatmullRomCurve3(
+    Array.from(td, (d, i) => ndcToLocal(tx![i], ty[i], d)),
   );
+  line.arcLengthDivisions = TBL;
+  return line;
 }
 
 /** Lookup table of the path in (ndc x, ndc y, depth), depth strictly decreasing along it. */
@@ -110,6 +114,8 @@ const TBL = 600;
 let tx: Float32Array | null = null;
 let ty: Float32Array;
 let td: Float32Array;
+const distance = new Float64Array(TBL + 1);
+let frontDistance = 0;
 function ensureTable() {
   if (tx) return;
   const c = new THREE.CatmullRomCurve3(PATH_NDC.map(([x, y, d]) => new THREE.Vector3(x, y, d)), false, "centripetal");
@@ -126,6 +132,14 @@ function ensureTable() {
     tx[i] = v.x;
     ty[i] = v.y;
     td[i] = d;
+    if (!i) continue;
+    // Projected arc length keeps the speed even around the bends. Log depth
+    // accounts for the change in apparent size when travelling toward us.
+    const length = Math.hypot((tx[i]-tx[i-1])*REF_ASPECT, ty[i]-ty[i-1], .48*Math.log(td[i-1]/d));
+    distance[i] = distance[i-1] + length;
+    if (td[i-1] >= FRONT_DEPTH && d < FRONT_DEPTH) {
+      frontDistance = distance[i-1] + length*(td[i-1]-FRONT_DEPTH)/(td[i-1]-d);
+    }
   }
 }
 function lookup(d: number, out: number[]) {
@@ -169,50 +183,42 @@ export type PanelPose = {
   scale: number;
 };
 
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+// Queue positions have a shared derivative through zero. Screens spread
+// apart near the viewer and continue accelerating along the outgoing arc.
+function depthForOffset(offset: number) {
+  ensureTable();
+  const travel = offset >= 0
+    ? .315 * offset + .30 * (1 - Math.exp(-offset))
+    : .615 * offset - 1.95 * offset * offset;
+  const goal = THREE.MathUtils.clamp(frontDistance - travel, 0, distance[TBL]);
+  let lo = 0, hi = TBL;
+  while (hi - lo > 1) {
+    const mid = (hi + lo) >> 1;
+    if (distance[mid] < goal) lo = mid;
+    else hi = mid;
+  }
+  return THREE.MathUtils.lerp(td[lo], td[hi], (goal-distance[lo])/(distance[hi]-distance[lo]));
+}
 
-/**
- * Pose of a panel at queue offset s = index - activeIndex (continuous).
- * s = 0 front, s > 0 queued behind along the curved path, s < 0 exiting.
- * Writes into `o` (no allocation).
- */
+const brightness = (s: number) => .28 + .72 / (1 + .44*s*s);
+
+/** A signed, continuous offset: positive behind, negative passing the camera. */
 export function panelPose(s: number, o: PanelPose): PanelPose {
-  const last = DEPTH.length - 1;
-  let d: number;
-  if (s <= -1) {
-    o.fade = 0;
-    o.front = 0;
+  if (s <= -1 || s >= 9.5) {
+    o.fade = o.front = 0;
     return o;
   }
-  if (s < 0) {
-    // leaving: keep following the path toward the front-right, past the screen edge
-    const t = -s;
-    const e = smooth(t);
-    d = lerp(DEPTH[0], 4.6, e);
-    pathAt(d, _p);
-    o.rotY = _p.rotY - 0.25 * e;
-    o.bright = 1;
-    o.fade = 1 - smooth((t - 0.1) / 0.8);
-    o.front = 1 - t;
-    o.scale = 1 - 0.08 * e;
-  } else {
-    const u = Math.min(s, last);
-    const k = Math.floor(u);
-    const k2 = Math.min(last, k + 1);
-    const e = smooth(u - k);
-    d = lerp(DEPTH[k], DEPTH[k2], e);
-    pathAt(d, _p);
-    o.rotY = _p.rotY;
-    o.bright = lerp(BRIGHT[k], BRIGHT[k2], e);
-    // queued panels never disappear: they stay visible (smaller, dimmer) stacked far back along the path
-    o.fade = 1 - 0.5 * Math.min(1, Math.max(0, (s - 3) / 4));
-    o.front = Math.max(0, 1 - s);
-    o.scale = 1 - 0.06 * Math.min(u, 7);
-  }
-  const nx = _p.nx;
-  const ny = _p.ny;
-  o.x = nx * halfW(d);
-  o.y = ny * halfH(d);
+  const d = depthForOffset(s);
+  pathAt(d, _p);
+  const behind = Math.max(0, s);
+  const leaving = Math.max(0, -s);
+  o.x = _p.nx * halfW(d);
+  o.y = _p.ny * halfH(d);
   o.z = -d;
+  o.rotY = _p.rotY - .22 * smooth(leaving);
+  o.bright = brightness(behind);
+  o.front = 1 - smooth(Math.abs(s));
+  o.scale = 1 - .025 * behind - .04 * smooth(leaving);
+  o.fade = (1 - smooth((leaving-.67)/.33)) * (1 - smooth((behind-4.5)/5));
   return o;
 }

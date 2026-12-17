@@ -229,7 +229,7 @@
   }
 
   @supports (color:color-mix(in lab,red,red)) {
-    .theme-toggle: hover {
+    .theme-toggle:hover {
       background: color-mix(in srgb,var(--accent) 8%,transparent)
     }
   }
@@ -1647,7 +1647,7 @@
 }
 
 .journey-mode #experience.journey-station {
-  opacity: calc(var(--journey-op-experience,1) * (1 - var(--exp-out,0)))
+  opacity: var(--journey-op-experience,1)
 }
 
 .journey-mode #skills.journey-station {
@@ -2538,14 +2538,7 @@ html[data-theme-transition=circle]::view-transition-new(root) {
 .work-dot::after { content: ""; position: absolute; inset: -.6rem -.2rem; }
 .work-dot[aria-current="true"] { width: 2rem; background: var(--journey-teal); }
 .work-dot:focus-visible { outline: 2px solid var(--journey-teal); outline-offset: 4px; }
-@keyframes workSwap {
-  from { opacity: 0; transform: translateY(22px); filter: blur(8px); }
-  to { opacity: 1; transform: none; filter: none; }
-}
-.work-swap { animation: workSwap .7s cubic-bezier(.2,.8,.2,1) both; }
-.work-swap--2 { animation-delay: .06s; }
-.work-swap--3 { animation-delay: .12s; }
-.work-swap--4 { animation-delay: .18s; }
+#work .work-chip { pointer-events: none; }
 
 /* ---- Skills station (round 5) ---- */
 .journey-station--skills { position: relative; }
@@ -3046,7 +3039,6 @@ html[data-loader="on"] body { overflow: hidden; }
   .cmdk-trigger { bottom: .7rem; right: .7rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .work-swap { animation: none; }
 }
 
 /* Round 17b: the per-letter Experience animation scatters spans past the viewport edge; clip only that column (not an ancestor of any sticky pin) */

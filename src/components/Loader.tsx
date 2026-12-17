@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 
-const STORAGE_KEY = "snigdho-loader-seen-v2";
 const MIN_MS = 1100; // shortest cinematic run (also the cached-assets path)
 const CAP_MS = 3600; // hard cap: never wait longer than this
 const SCENE_GIVE_UP_MS = 2400; // don't wait for the 3D canvas beyond this
@@ -19,7 +18,7 @@ function readiness(t: number): number {
   const load = document.readyState === "complete" ? 1 : 0;
   const imgs = Array.from(document.images);
   const imgDone = imgs.length ? imgs.filter((i) => i.complete).length / imgs.length : 1;
-  const scene = document.querySelector("canvas") || t > SCENE_GIVE_UP_MS ? 1 : 0;
+  const scene = document.querySelector(".journey-canvas canvas[data-ready]") || t > SCENE_GIVE_UP_MS ? 1 : 0;
   return 0.2 * fonts + 0.3 * load + 0.2 * imgDone + 0.3 * scene;
 }
 
@@ -30,19 +29,15 @@ function readiness(t: number): number {
  * pure-CSS fast fade defined in index.html/index.css). No three import.
  */
 export default function Loader() {
+  const skipRef = useRef(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     if (document.documentElement.dataset.loader !== "on") {
-      root.remove();
+      root.hidden = true;
       return;
-    }
-    try {
-      sessionStorage.setItem(STORAGE_KEY, "1");
-    } catch {
-      /* ignore */
     }
     void document.fonts?.ready.then(() => {
       (window as unknown as { __ldFonts?: boolean }).__ldFonts = true;
@@ -59,6 +54,7 @@ export default function Loader() {
 
     const t0 = performance.now();
     let p = 0;
+    let previous = t0;
     let phase: "load" | "exit" = "load";
     let exitT0 = 0;
     let raf = 0;
@@ -76,13 +72,20 @@ export default function Loader() {
 
     const ease = (x: number) => 1 - Math.pow(1 - x, 3);
     const tick = (now: number) => {
-      const t = now - t0;
+      if (skipRef.current) {
+        finishFlag();
+        root.hidden = true;
+        return;
+      }
+      const t = Math.max(0, now - t0);
       if (phase === "load") {
         const real = t >= CAP_MS ? 1 : readiness(t);
         // time floor makes the draw feel intentional even when everything is cached
         const floor = Math.min(1, t / MIN_MS);
         const target = Math.min(real, 0.12 + 0.88 * floor);
-        p += (target - p) * 0.12;
+        const dt = Math.max(0, Math.min(120, now - previous));
+        p += Math.max(0, target - p) * (1 - Math.exp(-dt / 77));
+        previous = now;
         if (target >= 1 && p > 0.995) p = 1;
         paint(p);
         if (p >= 1) {
@@ -105,7 +108,7 @@ export default function Loader() {
           finishFlag();
         }
         if (e > 1250) {
-          root.remove();
+          root.hidden = true;
           return;
         }
       }
@@ -116,7 +119,7 @@ export default function Loader() {
     // belt and braces if rAF is throttled (background tab)
     const hardStop = window.setTimeout(() => {
       finishFlag();
-      root.remove();
+      root.hidden = true;
     }, CAP_MS + 2200);
 
     return () => {
@@ -146,6 +149,7 @@ export default function Loader() {
       <div className="ld-panel ld-top">{mark}</div>
       <div className="ld-panel ld-bot">{mark}</div>
       <div className="ld-flash" />
+      <button className="skip-intro" onClick={() => { skipRef.current = true; }}>Skip intro →</button>
     </div>
   );
 }

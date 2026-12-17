@@ -5,9 +5,9 @@ import { useJourneyProgress } from "./JourneyProgressContext";
 import { updateStationOpacity } from "./updateStationOpacity";
 import { fx } from "./scrollFx";
 import { experience, projects } from "@/data/portfolio";
-import { EXP_EVENT, expScroll } from "./expScroll";
-import { expIndexAt } from "./expTimeline";
-import { WORK_EVENT, easeProject, workScroll } from "./workScroll";
+import { EXP_PLATEAU } from "./expTimeline";
+import { expScroll, presentY } from "./expScroll";
+import { workScroll } from "./workScroll";
 
 /**
  * Lenis + GSAP ScrollTrigger scrub -> journey target progress.
@@ -77,7 +77,8 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
           const pin = Math.round(stableH * 0.8 * count);
           workScroll.length = pin;
           track.style.setProperty("--work-pin", pin + "px");
-          const ep = Math.round(stableH * 1.6 * expScroll.count);
+          const roleLength = isCoarsePointer() ? 1.06 : 1.4;
+          const ep = Math.round(stableH * roleLength * expScroll.count);
           expScroll.length = ep;
           track.style.setProperty("--exp-pin", ep + "px");
         };
@@ -85,6 +86,7 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
         // holds there (a section taller than the viewport, e.g. About/Contact on a short landscape phone, keeps its
         // station while its text scrolls). Keeps the 3D in step with the real DOM layout at any viewport size.
         const STATION_IDS = ["hero", "work", "experience", "skills", "about", "contact"];
+        let skillsY = 0, skillsEnd = 0, aboutY = 0, aboutEnd = 0, contactY = 0;
         let anchors: Array<[number, number, number]> = [];
         const measureAnchors = (trackStart: number) => {
           const vh = window.innerHeight;
@@ -94,10 +96,16 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
             const el = id === "hero" ? track : document.getElementById(id);
             if (!el) return;
             const top = id === "hero" ? trackStart : el.getBoundingClientRect().top + window.scrollY;
+            if (id === "skills") skillsY = top;
+            if (id === "about") aboutY = top;
             const pin = id === "work" ? workScroll.length : id === "experience" ? expScroll.length : 0;
             const h = id === "hero" ? (document.getElementById("hero")?.offsetHeight ?? vh) : el.offsetHeight;
             const a = id === "hero" ? 0 : Math.max(0, top - trackStart - pinsBefore);
-            out.push([a, a + Math.max(0, h - pin - vh), k * 0.2]);
+            const hold = Math.max(0, h - pin - vh);
+            if (id === "skills") skillsEnd = top + hold;
+            if (id === "about") aboutEnd = top + hold;
+            if (id === "contact") contactY = top;
+            out.push([a, a + hold, k * 0.2]);
             if (id === "work") pinsBefore += workScroll.length;
             if (id === "experience") pinsBefore += expScroll.length;
           });
@@ -127,8 +135,6 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
         };
         measurePin();
         measureStart();
-        let lastIdx = -1;
-        let lastExp = -1;
 
         const lenis = new Lenis({
           // Premium inertia: long exponential ease-out, slightly damped wheel,
@@ -151,30 +157,69 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
         gsap.ticker.add(ticker);
         gsap.ticker.lagSmoothing(0);
 
-        // ---- section/station snapping (desktop, motion allowed) ----
+        // Let touch momentum finish before settling between chapters.
         scrollNav.lenis = lenis as never;
-        const snapOn = !prefersReducedMotion() && !isCoarsePointer();
+        const snapOn = !prefersReducedMotion();
+        const touch = isCoarsePointer();
         let idleT = 0;
         let lastY = -1;
         let pointerDown = false;
+        let fingers = 0;
+        const inGallery = (y: number) =>
+          y >= workScroll.startY && y <= workScroll.startY + workScroll.length;
+        const inExperience = (y: number) =>
+          y >= expScroll.startY && y <= expScroll.startY + expScroll.length;
+        // Sections such as About can extend past a full viewport. Let the
+        // reader pause anywhere inside them without being pulled to the top.
+        const reading = (y:number) => anchors.some(([start,end],i) => {
+          if (i<3 || end<=start) return false;
+          const local = y - track.getBoundingClientRect().top - window.scrollY - workScroll.length - expScroll.length;
+          return local >= start && local <= end;
+        });
         const onIdle = () => {
           if (!snapOn || cancelled) return;
           const y = lenis.scroll;
-          if (pointerDown || lenis.isScrolling || scrollNav.animating || Math.abs(y - lastY) > 1) {
+          const onTrack = inGallery(y) || inExperience(y);
+          if (pointerDown || fingers || reading(y) || y+window.innerHeight >= track.getBoundingClientRect().bottom+window.scrollY-1) return;
+          // A touchend can leave Lenis in "native" after the final scroll
+          // event. The idle timer is reset by every native movement.
+          if (lenis.isScrolling === "smooth" || scrollNav.animating || (!onTrack && Math.abs(y - lastY) > 1)) {
             lastY = y;
             arm();
             return;
           }
+          // Keep a deliberate pause in the flight until the next scroll.
+          // Near either end ease all the way into the chapter.
+          if (y > workScroll.startY*.065 && y < workScroll.startY*.84) return;
+          const start = workScroll.startY+workScroll.length;
+          const gap = expScroll.startY-start;
+          const firstRole = expScroll.startY + EXP_PLATEAU[0]*expScroll.length;
+          if (gap>0 && y>start+.065*gap && y<start+.87*(firstRole-start)) return;
+          const departure = presentY();
+          const toOrbit = skillsY - departure;
+          if (y>departure+.045*toOrbit && y<departure+.89*toOrbit) return;
+          const toAbout = aboutY - skillsEnd;
+          if (y>skillsEnd+.05*toAbout && y<skillsEnd+.91*toAbout) return;
+          const toContact = contactY - aboutEnd;
+          if (y>aboutEnd+.05*toContact && y<aboutEnd+.9*toContact) return;
           const p = scrollNav.nearest(y);
+          // When leaving a tall section, its bottom edge is also a valid rest.
+          for (const [start,end,index] of anchors){
+            if(index < .6 || end <= start) continue;
+            const bottom = end + workScroll.length + expScroll.length;
+            if(Math.abs(bottom-y)<Math.abs(p.y-y)) p.y=bottom;
+          }
           const d = Math.abs(p.y - y);
           if (d > 3) {
-            const dur = Math.min(1, Math.max(0.6, 0.5 + (d / window.innerHeight) * 0.2));
+            const dur = onTrack ? .25 + .42 * Math.sqrt(d / window.innerHeight)
+              : Math.min(1, Math.max(0.6, 0.5 + (d / window.innerHeight) * 0.2));
             scrollNav.to(p.y, { duration: dur });
           }
         };
         const arm = () => {
           window.clearTimeout(idleT);
-          idleT = window.setTimeout(onIdle, 150);
+          if (!snapOn || fingers) return;
+          idleT = window.setTimeout(onIdle, touch ? 260 : 150);
         };
         lenis.on("scroll", arm);
         const onDown = () => {
@@ -185,11 +230,23 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
           pointerDown = false;
           arm();
         };
+        // Browsers cancel pointer events once they own a touch pan. Keep
+        // tracking actual touches so a pause mid-swipe cannot trigger a snap.
+        const onTouch = (event: TouchEvent) => {
+          fingers = event.touches.length;
+          if (!fingers) onUp();
+        };
+        const interrupt = () => scrollNav.cancel();
         const onKey = (e: KeyboardEvent) => {
           if (!e.ctrlKey && !e.metaKey) scrollNav.cancel();
         };
         window.addEventListener("pointerdown", onDown, { passive: true });
         window.addEventListener("pointerup", onUp, { passive: true });
+        window.addEventListener("pointercancel", onUp, { passive: true });
+        window.addEventListener("touchstart", onTouch, { passive: true });
+        window.addEventListener("touchend", onTouch, { passive: true });
+        window.addEventListener("touchcancel", onTouch, { passive: true });
+        window.addEventListener("wheel", interrupt, { passive: true, capture: true });
         window.addEventListener("keydown", onKey);
         (window as unknown as { __snapPoints?: () => unknown }).__snapPoints = () => scrollNav.points();
 
@@ -215,35 +272,64 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
               const e0 = expScroll.startY - self.start;
               const pinnedE = Math.min(E2, Math.max(0, y - e0));
               const base = range - E - E2;
-              const pa = progressAt(y - pinned - pinnedE);
+              // Use the last part of the pin for takeoff. A single wheel step
+              // from Present should already move the light.
+              const start = presentY();
+              const top = y + self.start;
+              const pa = top>start && top<skillsY
+                ? .4 + .2*(top-start)/(skillsY-start)
+                : progressAt(y - pinned - pinnedE);
               const p = pa >= 0 ? pa : base > 0 ? (y - pinned - pinnedE) / base : self.progress;
               applyProgress(Math.min(1, Math.max(0, p)));
-              const f = easeProject((pinned / E) * (count - 1));
-              workTargetRef.current = f;
+              workTargetRef.current = (pinned / E) * (count - 1);
               const ef = pinnedE / E2;
               expTargetRef.current = ef;
-              const eIdx = expIndexAt(ef);
-              if (eIdx !== lastExp) {
-                lastExp = eIdx;
-                window.dispatchEvent(new CustomEvent(EXP_EVENT, { detail: eIdx }));
-              }
-              const idx = Math.round(f);
-              if (idx !== lastIdx) {
-                lastIdx = idx;
-                window.dispatchEvent(new CustomEvent(WORK_EVENT, { detail: idx }));
-              }
             },
           },
         });
         ScrollTrigger.refresh();
+        // Measure after the pinned layout has painted, including when the
+        // browser opens an anchor before the portfolio finishes mounting.
+        let layoutFrame = requestAnimationFrame(() => {
+          layoutFrame = requestAnimationFrame(() => {
+            ScrollTrigger.refresh();
+            measureStart();
+            lenis.resize();
+            const selected = new URLSearchParams(location.search).get("project");
+            const projectIndex = projects.findIndex(project => project.slug === selected);
+            if (location.hash === "#work" && projectIndex >= 0) {
+              scrollNav.cutUntil = performance.now() + 250;
+              scrollNav.to(scrollNav.points()[projectIndex + 1].y, { immediate: true });
+            } else if (location.hash) {
+              scrollNav.toSection(location.hash.slice(1));
+            }
+          });
+        });
 
+        // Opening "How I work" changes subsequent section offsets.
+        const method = track.querySelector(".method");
+        const contact = track.querySelector(".contact-form");
+        const refreshLayout = () => { ScrollTrigger.refresh(); lenis.resize(); };
+        const formResize = new ResizeObserver(refreshLayout);
+        if (contact) formResize.observe(contact);
+        method?.addEventListener("toggle", refreshLayout);
         destroy = () => {
+          formResize.disconnect();
+          method?.removeEventListener("toggle", refreshLayout);
+          cancelAnimationFrame(layoutFrame);
           tween.scrollTrigger?.kill();
           tween.kill();
           window.clearTimeout(idleT);
           window.removeEventListener("pointerdown", onDown);
           window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+          window.removeEventListener("touchstart", onTouch);
+          window.removeEventListener("touchend", onTouch);
+          window.removeEventListener("touchcancel", onTouch);
+          window.removeEventListener("wheel", interrupt, true);
           window.removeEventListener("keydown", onKey);
+          scrollNav.cancel();
+          scrollNav.animating = false;
           scrollNav.lenis = null;
           gsap.ticker.remove(ticker);
           lenis.destroy();

@@ -6,6 +6,7 @@ import { useJourneyProgress } from "./JourneyProgressContext";
 import { TEAL, CYAN } from "./layout";
 import { portraitAmount } from "./portrait";
 import { mulberry32 } from "./rng";
+import LightWeave from "./LightWeave";
 import StationGroup from "./StationGroup";
 import SoftPoints from "./SoftPoints";
 import { useRef } from "react";
@@ -14,18 +15,18 @@ import { useRef } from "react";
 function Parallax({ k, children }: { k: number; children: import("react").ReactNode }) {
   const g = useRef<THREE.Group>(null);
   const { pointerRef } = useJourneyProgress();
-  useFrame(() => {
+  useFrame((_, dt) => {
     const o = g.current;
     if (!o || !o.parent?.visible) return;
-    o.position.x += (pointerRef.current.x * k - o.position.x) * 0.06;
-    o.position.y += (pointerRef.current.y * k * 0.6 - o.position.y) * 0.06;
+    o.position.x += (pointerRef.current.x * k - o.position.x) * (1 - Math.exp(-dt * 3.8));
+    o.position.y += (pointerRef.current.y * k * 0.6 - o.position.y) * (1 - Math.exp(-dt * 3.8));
   });
   return <group ref={g}>{children}</group>;
 }
 
 const tmpV = new THREE.Vector2();
 const ROWS = 46;
-const COLS = 1500;
+const COLS = 1120;
 
 const VERT = /* glsl */ `
 attribute vec4 aRand;
@@ -83,7 +84,7 @@ void main(){
   float zone = (1.0 - smoothstep(0.34, 0.66, abs(ndc.x))) * (1.0 - smoothstep(mix(0.34, 0.12, uP), mix(0.6, 0.3, uP), abs(ndc.y - mix(0.1, -0.08, uP))));
   float topClean = 1.0 - smoothstep(0.1, 0.6, ndc.y) * (1.0 - sideB) * (1.0 - 0.97 * uP);
   float twinkle = 0.6 + 0.4 * sin(uTime * (0.5 + aRand.w * 1.3) + aRand.w * 60.0);
-  vA = 2.6 * uFade * keep * base * (1.0 - 0.85 * zone) * topClean * (0.5 + 0.9 * aRand.w) * twinkle * exp(-dist * 0.016);
+  vA = 1.65 * uFade * keep * base * (1.0 - 0.85 * zone) * topClean * (0.5 + 0.9 * aRand.w) * twinkle * exp(-dist * 0.016);
   vMix = aRand.z;
 }
 `;
@@ -159,14 +160,14 @@ function WaveField() {
   useEffect(() => () => geom.dispose(), [geom]);
   useEffect(() => () => mat.dispose(), [mat]);
 
-  useFrame(() => {
+  useFrame((_, dt) => {
     // eslint-disable-next-line react-hooks/immutability -- three.js objects are mutated per frame by design
     mat.uniforms.uTime.value = fx.t;
     mat.uniforms.uPx.value = gl.getPixelRatio();
     mat.uniforms.uP.value = portraitAmount(size.width / size.height);
     tmpV.set(pointerRef.current.x, pointerRef.current.y);
-    (mat.uniforms.uPtr.value as THREE.Vector2).lerp(tmpV, 0.05);
-    (mat.uniforms.uPtrR.value as THREE.Vector2).lerp(tmpV, 0.35);
+    (mat.uniforms.uPtr.value as THREE.Vector2).lerp(tmpV, 1 - Math.exp(-dt * 3));
+    (mat.uniforms.uPtrR.value as THREE.Vector2).lerp(tmpV, 1 - Math.exp(-dt * 14));
   });
 
   return <points geometry={geom} material={mat} frustumCulled={false} />;
@@ -188,6 +189,7 @@ export default function ParticleWave() {
   return (
     <StationGroup id="hero">
       <WaveField />
+      <LightWeave />
       <SoftPoints count={420} box={[1, 1, 1]} gen={flank(1)} size={0.03} sizeVar={0.03} opacity={0.9} depthFade={0.012} seed={71} drift={0.8} />
       <SoftPoints count={420} box={[1, 1, 1]} gen={flank(-1)} size={0.03} sizeVar={0.03} opacity={0.9} depthFade={0.012} seed={72} drift={0.8} />
       <Parallax k={0.9}>

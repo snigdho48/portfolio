@@ -1,144 +1,29 @@
 import { useEffect, useMemo, useRef, type RefObject } from "react";
-import { warpAt } from "./warp";
+import CareerModel from "./CareerModels";
+import { prefersReducedMotion } from "@/utils/heroCapabilities";
+import { scrollNav } from "./scrollNav";
+import { EXP_EVENT } from "./expScroll";
+import { launch } from "./warp";
 import { fx, expCam } from "./scrollFx";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import StationGroup from "./StationGroup";
 import SoftPoints from "./SoftPoints";
 import { getRadialGlow } from "./glow";
-import { TEAL, CYAN, TEAL_LIGHT, halfW } from "./layout";
+import { TEAL, CYAN, TEAL_LIGHT } from "./layout";
 import { useJourneyProgress } from "./JourneyProgressContext";
-import { stationActive } from "./stationVisibility";
+
 import { portraitAmount } from "./portrait";
 import MotionPoints from "./MotionPoints";
-import { expBall, expFall, expImpact, expZoom, expTravel, EXP_SIDES } from "./expTimeline";
+import { careerRig, LAND, sample, type Rig } from "./careerPath";
+import { expBall, expImpact, expZoom, expTravel, expIndexAt, EXP_PLATEAU } from "./expTimeline";
 
 const _p = new THREE.Vector3();
-const _v = new THREE.Vector3();
+
 const UP = new THREE.Vector3(0, 1, 0);
 const PULSES = 8;
 const TRAIL = 4;
 
-/**
- * Long path in station-local space (camera looks down -Z). The ribbon is a flat road
- * strip: it starts where the ball lands, then snakes forward (left, right, left)
- * with a node at each milestone. Smooth wide curves, so the ribbon never folds.
- */
-const NODES: Array<[number, number, number]> = [
-  [-1.6, -1.0, -17],
-  [3.4, -0.6, -33],
-  [-2.4, 0.0, -49],
-];
-const PATH: Array<[number, number, number]> = [
-  [0.0, -1.2, -6],
-  [0.5, -1.2, -9.5],
-  [-0.6, -1.1, -13.2],
-  NODES[0],
-  [-0.4, -0.9, -21.5],
-  [1.9, -0.8, -27],
-  NODES[1],
-  [2.2, -0.4, -38],
-  [-0.2, -0.2, -43.5],
-  NODES[2],
-  [-1.6, 0.2, -55],
-  [0.4, 0.5, -62],
-];
-
-/** Runway behind the landing point (extends behind the camera) and continuation past Present to the horizon. Never visible as an end. */
-const PRE: Array<[number, number, number]> = [
-  [0.9, -1.3, 26],
-  [0.2, -1.3, 15],
-  [-0.4, -1.25, 6],
-  [-0.1, -1.2, -1],
-];
-const POST: Array<[number, number, number]> = [
-  [1.4, 0.8, -69],
-  [0.6, 1.0, -77],
-  [-0.9, 1.2, -86],
-  [-0.2, 1.3, -97],
-  [1.4, 1.4, -110],
-  [0.6, 1.5, -125],
-  [-0.6, 1.5, -142],
-];
-const PATH_EXT = [...PRE, ...PATH, ...POST];
-const I0 = PRE.length;
-const I1 = PRE.length + PATH.length - 1;
-
-/** Ripple sits on the ground where the ball lands. */
-const LAND: [number, number, number] = PATH[0];
-const FALL_H = 2.8;
-const SAMPLES = 900;
-
-type Rig = {
-  curve: THREE.CatmullRomCurve3;
-  /** u range covered by pts: 0 = landing point, 1 = end of the milestone path; the rest is runway / continuation. */
-  u0: number;
-  u1: number;
-  /** Arc-length spaced samples (xyz), index / SAMPLES = ribbon u. */
-  pts: Float32Array;
-  nodePos: THREE.Vector3[];
-  nodeU: number[];
-  /** Ball stops: landing point then each node (u along the ribbon). */
-  uList: number[];
-};
-function makeRig(): Rig {
-  const curve = new THREE.CatmullRomCurve3(
-    PATH_EXT.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
-    false,
-    "centripetal",
-  );
-  const sp = curve.getSpacedPoints(SAMPLES);
-  const nearest = (v: THREE.Vector3) => {
-    let best = 0;
-    let bd = Infinity;
-    sp.forEach((q, i) => {
-      const d = q.distanceToSquared(v);
-      if (d < bd) {
-        bd = d;
-        best = i;
-      }
-    });
-    return best;
-  };
-  const s0 = nearest(new THREE.Vector3(...PATH_EXT[I0]));
-  const s1 = nearest(new THREE.Vector3(...PATH_EXT[I1]));
-  const toU = (i: number) => (i - s0) / (s1 - s0);
-  const pts = new Float32Array(sp.length * 3);
-  sp.forEach((p, i) => {
-    pts[i * 3] = p.x;
-    pts[i * 3 + 1] = p.y;
-    pts[i * 3 + 2] = p.z;
-  });
-  const nodePos = NODES.map(([x, y, z]) => new THREE.Vector3(x, y, z));
-  let from = s0;
-  const nodeU = nodePos.map((np) => {
-    let best = from;
-    let bd = Infinity;
-    for (let i = from; i < sp.length; i++) {
-      const d = sp[i].distanceToSquared(np);
-      if (d < bd) {
-        bd = d;
-        best = i;
-      }
-    }
-    from = best;
-    return toU(best);
-  });
-  return { curve, u0: toU(0), u1: toU(SAMPLES), pts, nodePos, nodeU, uList: [0, ...nodeU] };
-}
-
-function sample(rig: Rig, u: number, out: THREE.Vector3) {
-  const x = Math.min(SAMPLES - 0.001, Math.max(0, ((u - rig.u0) / (rig.u1 - rig.u0)) * SAMPLES));
-  const i = Math.floor(x);
-  const f = x - i;
-  const a = i * 3;
-  const p = rig.pts;
-  return out.set(
-    p[a] + (p[a + 3] - p[a]) * f,
-    p[a + 1] + (p[a + 4] - p[a + 1]) * f,
-    p[a + 2] + (p[a + 5] - p[a + 2]) * f,
-  );
-}
 const _ta = new THREE.Vector3();
 const _tb = new THREE.Vector3();
 function tangentAt(rig: Rig, u: number, out: THREE.Vector3) {
@@ -150,23 +35,20 @@ function tangentAt(rig: Rig, u: number, out: THREE.Vector3) {
 /** Mutable animation state shared by the ball, trail, ribbon, nodes and effects (no React state). */
 type Live = {
   q: number;
+  zoom: number[];
   f: number;
   u: number;
   prevU: number;
   vel: number;
   dir: number;
-  lit: number[];
-  burst: number[];
-  arrived: boolean[];
   ball: THREE.Vector3;
-  fall: number;
+  arrival: number;
   age: number;
   travel: number;
   speed: number;
   /** 0..1 push-in toward the light at the end of the journey. */
   warp: number;
 };
-const nowS = () => performance.now() / 1000;
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
 /**
@@ -176,6 +58,8 @@ const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
  */
 function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject<THREE.Group | null> }) {
   const { expTargetRef, expIndexRef, progressRef } = useJourneyProgress();
+  const calm = useMemo(()=>prefersReducedMotion(),[]);
+  const previousRole = useRef(-1);
   const cam = useRef({
     init: false,
     pos: new THREE.Vector3(),
@@ -199,9 +83,19 @@ function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject
   );
   useFrame(({ size }, dtRaw) => {
     const dt = Math.min(dtRaw, 0.1);
-    const pa = portraitAmount(size.width / size.height);
-    expIndexRef.current += (expTargetRef.current - expIndexRef.current) * (1 - Math.exp(-dt * 6));
+    const pa = size.width<=size.height ? 1 : portraitAmount(size.width / size.height);
+    const cutting = performance.now() < scrollNav.cutUntil;
+    // A large wheel flick can cross the entire gap before the camera
+    // reaches the ribbon. Start the first model only as the light arrives.
+    const arrival = calm || cutting ? 1 : THREE.MathUtils.smoothstep(progressRef.current,.382,.4);
+    const target = expTargetRef.current * arrival;
+    expIndexRef.current = cutting ? target : calm ? EXP_PLATEAU[expIndexAt(target)] : THREE.MathUtils.damp(expIndexRef.current,target,11,dt);
     const q = expIndexRef.current;
+    const role = expIndexAt(q);
+    if (role !== previousRole.current) {
+      previousRole.current = role;
+      window.dispatchEvent(new CustomEvent(EXP_EVENT,{detail:role}));
+    }
     // eslint-disable-next-line react-hooks/immutability -- three.js objects are mutated per frame by design
     live.q = q;
     const f = expBall(q) - 1;
@@ -211,32 +105,17 @@ function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject
     const i = Math.min(n - 1, Math.floor(g));
     const t = g - i;
     live.u = rig.uList[i] + (rig.uList[i + 1] - rig.uList[i]) * t;
-    live.fall = expFall(q);
+    live.arrival = THREE.MathUtils.smoothstep(progressRef.current,.372,.393);
     live.age = expImpact(q);
     live.travel = expTravel(q);
     const v = dt > 0 ? (live.u - live.prevU) / dt : 0;
     live.prevU = live.u;
     live.vel += (v - live.vel) * Math.min(1, dt * 8);
     if (Math.abs(live.vel) > 0.004) live.dir += (Math.sign(live.vel) - live.dir) * Math.min(1, dt * 10);
-    live.warp = warpAt(progressRef.current).a;
+    live.warp = launch(progressRef.current);
     live.speed += (live.travel * (0.4 + 0.6 * fx.boost) - live.speed) * Math.min(1, dt * 4);
     sample(rig, live.u, tmp.path);
     live.ball.copy(tmp.path);
-    // eslint-disable-next-line react-hooks/immutability -- three.js objects are mutated per frame by design
-    live.ball.y += FALL_H * (1 - live.fall * live.fall);
-
-    const now = nowS();
-    for (let j = 0; j < n; j++) {
-      const target = f >= j - 0.03 ? 1 : 0;
-      live.lit[j] += (target - live.lit[j]) * Math.min(1, dt * 5);
-      const near = Math.abs(f - j);
-      if (near < 0.045 && !live.arrived[j]) {
-        live.arrived[j] = true;
-        live.burst[j] = now;
-      } else if (near > 0.3) {
-        live.arrived[j] = false;
-      }
-    }
 
     // ---- follow-cam: behind, above and slightly offset, looking ahead along the path ----
     tangentAt(rig, live.u, tmp.tan);
@@ -247,17 +126,22 @@ function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject
     tmp.fl.copy(tmp.path).addScaledVector(tmp.tan, 5.2);
     tmp.fl.y += 0.15;
     const z = expZoom(q);
+    live.zoom = z;
     let zs = 0;
     for (let k = 0; k < 3; k++) {
       if (z[k] < 0.0005) continue;
-      const side = EXP_SIDES[k] === "right" ? 1 : -1; // node sits on the opposite screen side
-      const shift = side * 0.4 * halfW(5.4) * (1 - 0.85 * pa);
+      const distance = 6.72 + pa * (size.height<745 ? 4.65 : 3.65);
+      const aspect = size.width / size.height;
+      // Leave a column of negative space for the story. On phones frame the
+      // whole object above the copy, keeping the optical axis on the model.
+      const shift = -.43 * distance * Math.tan(39 * Math.PI / 360) * Math.min(2.4, aspect) * (1-pa);
       tmp.np.copy(rig.nodePos[k]);
       tmp.nl.copy(tmp.np);
-      tmp.np.y += 0.9;
-      tmp.np.z += 5.4 - 1.7 * pa;
+      tmp.np.x += .42 + shift;
+      tmp.np.y += 2.22;
+      tmp.np.z += distance;
       tmp.nl.x += shift;
-      tmp.nl.y += 0.1;
+      tmp.nl.y += .99;
       tmp.fp.lerp(tmp.np, z[k]);
       tmp.fl.lerp(tmp.nl, z[k]);
       zs += z[k];
@@ -267,17 +151,17 @@ function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject
     let dAng = Math.atan2(tmp.tan2.x, -tmp.tan2.z) - Math.atan2(tmp.tan.x, -tmp.tan.z);
     if (dAng > Math.PI) dAng -= 2 * Math.PI;
     if (dAng < -Math.PI) dAng += 2 * Math.PI;
-    const rollT = Math.max(-0.2, Math.min(0.2, -dAng * 1.1)) * (1 - zs);
-    const fovT = 45 - 8 * zs + (6 * live.travel + 3 * fx.boost * live.travel) * (1 - zs);
+    const rollT = calm ? 0 : Math.max(-.075, Math.min(.075, -dAng*.6)) * (1-zs);
+    const fovT = 45 - 6 * zs + (3 * live.travel + fx.boost * live.travel) * (1 - zs);
     const c = cam.current;
-    if (!c.init) {
+    if (!c.init || cutting) {
       c.init = true;
       c.pos.copy(tmp.fp);
       c.look.copy(tmp.fl);
       c.fov = fovT;
       c.roll = rollT;
     } else {
-      const k = 1 - Math.exp(-dt * 3.6);
+      const k = calm ? 1 : 1 - Math.exp(-dt * 8);
       c.pos.lerp(tmp.fp, k);
       c.look.lerp(tmp.fl, k);
       c.fov += (fovT - c.fov) * k;
@@ -293,14 +177,9 @@ function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject
       expCam.lx = tmp.w.x;
       expCam.ly = tmp.w.y;
       expCam.lz = tmp.w.z;
-      tmp.w.copy(rig.nodePos[2]).applyMatrix4(grp.matrixWorld);
-      expCam.nx = tmp.w.x;
-      expCam.ny = tmp.w.y;
-      expCam.nz = tmp.w.z;
     }
     expCam.fov = c.fov;
     expCam.roll = c.roll;
-    expCam.zs = zs;
     expCam.on = 1;
   });
   return null;
@@ -330,10 +209,10 @@ function Pulses({ rig, live }: { rig: Rig; live: Live }) {
 /** Flat road strip along the path (side = tangent x up). uv.x = across (-1.4..1.4, band edges at +-1), uv.y = along (0..1). */
 function buildRibbon(rig: Rig) {
   const curve = rig.curve;
-  const N = 900;
-  const K = 25;
+  const N = 480;
+  const K = 7;
   const EXT = 1.4;
-  const W = 0.62;
+  const W = .42;
   const pos: number[] = [];
   const uvs: number[] = [];
   const ctr: number[] = [];
@@ -400,7 +279,7 @@ void main(){
   float a = abs(vUv.x);
   float s = vUv.y;
   float inside = 1.0 - smoothstep(0.975, 1.0, a);
-  float body = (0.27 + 0.18 * (1.0 - a * a)) * inside;
+  float body = (0.17 + 0.09 * (1.0 - a * a)) * inside;
   float edge = exp(-pow((a - 0.95) / 0.04, 2.0)) * inside;
   float glow = (1.0 - inside) * 0.16 * exp(-pow((a - 1.0) / 0.13, 2.0));
   float flow = s * 120.0 - uTime * 2.4;
@@ -416,7 +295,7 @@ void main(){
   float near = exp(-pow((s - uBall) / 0.012, 2.0)) * inside;
   vec3 teal = vec3(0.1, 0.78, 0.68);
   vec3 hot = vec3(0.72, 1.0, 0.95);
-  vec3 col = teal * body + hot * (edge * 0.75 + streak * 0.8 + packet) + teal * glow * 1.3 + hot * near * 0.4;
+  vec3 col = teal * body + hot * (edge * 0.72 + streak * 0.48 + packet) + teal * glow * 1.3 + hot * near * 0.4;
   col *= headFade * behind * ahead * fog * smoothstep(0.4, 3.2, vDist) * 0.82;
   gl_FragColor = vec4(col, uFade);
 }
@@ -466,6 +345,7 @@ void main(){
 const TRAIL_FRAG = /* glsl */ `
 uniform float uFade;
 uniform float uLen;
+uniform float uArrival;
 varying float vK;
 void main(){
   float d = length(gl_PointCoord - 0.5) * 2.0;
@@ -473,11 +353,11 @@ void main(){
   float soft = pow(1.0 - d, 1.6);
   vec3 c = mix(vec3(0.85, 1.0, 0.97), vec3(0.08, 0.7, 0.62), pow(vK, 0.6));
   float a = soft * pow(1.0 - vK, 1.5) * (0.35 + uLen * 1.6);
-  gl_FragColor = vec4(c, a * uFade);
+  gl_FragColor = vec4(c, a * uFade * uArrival);
 }
 `;
 
-/** Bright orb with halo and a comet-like trail: vertical while falling, along the path while rolling. */
+/** Bright orb with halo and a comet-like trail: following the career path in both directions. */
 function Ball({ rig, live }: { rig: Rig; live: Live }) {
   const gl = useThree((s) => s.gl);
   const glow = getRadialGlow();
@@ -501,7 +381,7 @@ function Ball({ rig, live }: { rig: Rig; live: Live }) {
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        uniforms: { uFade: { value: 1 }, uPx: { value: 1 }, uLen: { value: 0 } },
+        uniforms: { uFade: { value: 1 }, uPx: { value: 1 }, uLen: { value: 0 }, uArrival: {value:0} },
       }),
     [],
   );
@@ -513,30 +393,26 @@ function Ball({ rig, live }: { rig: Rig; live: Live }) {
     if (!g || !g.parent?.visible) return;
     g.position.copy(live.ball);
     g.position.y += 0.12;
-    const pulse = Math.sin(t * 3.1) * 0.5 + 0.5;
-    halo.current?.scale.setScalar((1.5 + pulse * 0.3) * (1 + 2.5 * live.warp * live.warp));
-    core.current?.scale.setScalar((0.4 + pulse * 0.05) * (1 + 4 * live.warp * live.warp));
+    const parked = Math.max(...live.zoom);
+    g.scale.setScalar(live.arrival * (1 - .89 * parked) * (1-live.warp));
+    const pulse = Math.sin(t * 2.2) * 0.5 + 0.5;
+    halo.current?.scale.setScalar(1.5 + pulse * 0.3);
+    core.current?.scale.setScalar(0.4 + pulse * 0.05);
     if (ring.current) ring.current.scale.setScalar(1 + ((t * 0.7) % 1) * 0.9);
-    const falling = live.fall < 0.999;
     const len = 0.008 + Math.min(0.04, Math.abs(live.vel) * 0.05);
     // eslint-disable-next-line react-hooks/immutability -- three.js objects are mutated per frame by design
     mat.uniforms.uPx.value = gl.getPixelRatio();
-    mat.uniforms.uLen.value = falling ? 0.9 : Math.min(1, len / 0.048);
+    mat.uniforms.uLen.value = Math.min(1, len / 0.048);
+    mat.uniforms.uArrival.value = live.arrival * (1-live.warp) * THREE.MathUtils.smoothstep(live.u,0,.026);
     const attr = geom.getAttribute("position") as THREE.BufferAttribute;
     const arr = attr.array as Float32Array;
     for (let i = 0; i < TRAIL_N; i++) {
       const k = i / (TRAIL_N - 1);
-      if (falling) {
-        arr[i * 3] = live.ball.x;
-        arr[i * 3 + 1] = live.ball.y + 0.12 + k * 3.6 * (0.25 + 0.75 * (1 - live.fall));
-        arr[i * 3 + 2] = live.ball.z;
-      } else {
-        const u = clamp01(live.u - live.dir * len * Math.pow(k, 1.15));
-        sample(rig, u, _p);
-        arr[i * 3] = _p.x;
-        arr[i * 3 + 1] = _p.y + 0.12;
-        arr[i * 3 + 2] = _p.z;
-      }
+      const u = clamp01(live.u - live.dir * len * Math.pow(k, 1.15));
+      sample(rig, u, _p);
+      arr[i * 3] = _p.x;
+      arr[i * 3 + 1] = _p.y + 0.12;
+      arr[i * 3 + 2] = _p.z;
     }
     attr.needsUpdate = true;
   });
@@ -572,7 +448,7 @@ void main(){
   p.y -= 5.0 * a * a * 0.6;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(34.0 * uPx * (5.5 / max(1.0, -mv.z)) * (1.0 - a * 0.55), 1.0, 60.0 * uPx);
+  gl_PointSize = clamp(16.0 * uPx * (5.5 / max(1.0, -mv.z)) * (1.0 - a * 0.55), 1.0, 60.0 * uPx);
   vA = pow(max(0.0, 1.0 - a), 1.6);
 }
 `;
@@ -583,7 +459,7 @@ void main(){
   float d = length(gl_PointCoord - 0.5) * 2.0;
   if (d > 1.0) discard;
   float s = pow(1.0 - d, 1.5);
-  gl_FragColor = vec4(mix(vec3(0.1, 0.8, 0.7), vec3(0.9, 1.0, 0.97), s), s * vA * uFade);
+  gl_FragColor = vec4(mix(vec3(0.1, 0.8, 0.7), vec3(0.9, 1.0, 0.97), s), s * vA * uFade * .64);
 }
 `;
 
@@ -633,7 +509,7 @@ function Impact({ live }: { live: Live }) {
   useEffect(() => () => geom.dispose(), [geom]);
   useEffect(() => () => mat.dispose(), [mat]);
   useFrame(() => {
-    const landed = live.fall > 0.999;
+    const landed = live.age > .001 && live.arrival > .999;
     const a = landed ? live.age : 0;
     // eslint-disable-next-line react-hooks/immutability -- three.js objects are mutated per frame by design
     mat.uniforms.uAge.value = landed ? a : 1;
@@ -644,7 +520,7 @@ function Impact({ live }: { live: Live }) {
     if (m1.current) m1.current.userData.mul = landed && a < 1 ? Math.pow(1 - a, 1.5) : 0;
     if (m2.current) m2.current.userData.mul = landed && a2 > 0 && a2 < 1 ? Math.pow(1 - a2, 1.5) * 0.8 : 0;
     flash.current?.scale.setScalar(2.6 * (1 - a * 0.5));
-    if (fm.current) fm.current.userData.mul = landed ? Math.pow(Math.max(0, 1 - a * 3), 2) : 0;
+    if (fm.current) fm.current.userData.mul = landed ? .54*Math.sin(Math.PI*clamp01(a*2.7)) : 0;
   });
   const [lx, ly, lz] = LAND;
   return (
@@ -702,7 +578,7 @@ function SpeedLines({ live }: { live: Live }) {
     const ls = lineRef.current;
     if (!ls || !ls.parent?.visible) return;
     const strength = live.speed;
-    if (matRef.current) matRef.current.userData.mul = strength > 0.02 ? Math.min(1, strength * 1.2) : 0;
+    if (matRef.current) matRef.current.userData.mul = strength > 0.02 ? Math.min(1, strength * .46) : 0;
     if (strength <= 0.02) return;
     const e = camera.matrixWorld.elements;
     const rx = e[0], ry = e[1], rz = e[2];
@@ -736,140 +612,26 @@ function SpeedLines({ live }: { live: Live }) {
   );
 }
 
-/** Milestone nodes: dim until reached, ignite (glow pulse + ring burst) on arrival, stay lit once passed. Billboarded to the camera. */
-function Nodes({ rig, live }: { rig: Rig; live: Live }) {
-  const n = rig.nodePos.length;
-  const groups = useRef<(THREE.Group | null)[]>([]);
-  const halo = useRef<(THREE.SpriteMaterial | null)[]>([]);
-  const haloS = useRef<(THREE.Sprite | null)[]>([]);
-  const disc = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
-  const ringM = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
-  const ringMesh = useRef<(THREE.Mesh | null)[]>([]);
-  const outer = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
-  const burstM = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
-  const burstMesh = useRef<(THREE.Mesh | null)[]>([]);
-  const coreM = useRef<(THREE.SpriteMaterial | null)[]>([]);
-  const glow = getRadialGlow();
-  const camera = useThree((s) => s.camera);
-  const size = useThree((s) => s.size);
-  const { progressRef } = useJourneyProgress();
-  const els = useRef<(HTMLElement | null)[]>([]);
-
-  useFrame(() => {
-    const t = fx.t;
-    const now = nowS();
-    for (let i = 0; i < n; i++) {
-      const lit = live.lit[i];
-      const act = 1 - clamp01(Math.abs(live.f - i) / 0.4);
-      const age = (now - live.burst[i]) / 1.4;
-      const pulse = age >= 0 && age < 1 ? Math.exp(-age * 3.2) : 0;
-      const setMul = (m: THREE.Material | null, v: number) => {
-        if (m) m.userData.mul = v;
-      };
-      setMul(halo.current[i], 0.1 + 0.9 * lit);
-      setMul(disc.current[i], 0.22 + 0.78 * lit);
-      setMul(ringM.current[i], 0.2 + 0.8 * lit);
-      setMul(outer.current[i], 0.15 + 0.85 * lit);
-      setMul(coreM.current[i], 0.15 + 0.85 * lit);
-      const bm = burstMesh.current[i];
-      if (bm) {
-        const b = clamp01(age);
-        bm.scale.setScalar(1 + b * 2.4);
-        setMul(burstM.current[i], age >= 0 && age < 1 ? (1 - b) * (1 - b) : 0);
-      }
-      haloS.current[i]?.scale.setScalar(2.1 * (1 + 0.22 * act + 0.5 * pulse));
-      ringMesh.current[i]?.scale.setScalar(1 + Math.sin(t * 1.6 + i * 1.3) * 0.05 + 0.15 * pulse);
-      groups.current[i]?.quaternion.copy(camera.quaternion);
-    }
-    const zoomNow = expZoom(live.q);
-    // project node anchors to the year labels (direct DOM writes, no React state)
-    if (stationActive(progressRef.current, "experience") <= 0.001) return;
-    for (let i = 0; i < n; i++) {
-      const g = groups.current[i];
-      if (!g) continue;
-      let el = els.current[i];
-      if (!el || !el.isConnected) {
-        el = document.querySelector<HTMLElement>(`[data-exp-anchor="${i}"]`);
-        els.current[i] = el;
-      }
-      if (!el) continue;
-      g.getWorldPosition(_v);
-      _v.project(camera);
-      const x = (_v.x * 0.5 + 0.5) * size.width;
-      const y = (-_v.y * 0.5 + 0.5) * size.height;
-      el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
-      el.style.setProperty("--lit", live.lit[i].toFixed(3));
-      el.style.setProperty("--act", ((1 - clamp01(Math.abs(live.f - i) / 0.4)) * (1 - zoomNow[i])).toFixed(3));
-    }
-  });
-
-  return (
-    <>
-      {rig.nodePos.map((p, i) => (
-        <group
-          key={i}
-          ref={(el) => {
-            groups.current[i] = el;
-          }}
-          position={p}
-          scale={0.55}
-        >
-          <sprite
-            scale={[3.4, 3.4, 1]}
-            renderOrder={4}
-            ref={(el) => {
-              haloS.current[i] = el;
-            }}
-          >
-            <spriteMaterial ref={(el) => { halo.current[i] = el; }} map={glow} color={TEAL} transparent opacity={0.5} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-          </sprite>
-          <mesh renderOrder={5}>
-            <circleGeometry args={[0.3, 48]} />
-            <meshBasicMaterial ref={(el) => { disc.current[i] = el; }} color={TEAL} transparent opacity={0.85} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} />
-          </mesh>
-          <mesh renderOrder={5} ref={(el) => { ringMesh.current[i] = el; }}>
-            <torusGeometry args={[0.37, 0.016, 10, 72]} />
-            <meshBasicMaterial ref={(el) => { ringM.current[i] = el; }} color={TEAL_LIGHT} transparent opacity={0.9} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} />
-          </mesh>
-          <mesh renderOrder={5}>
-            <torusGeometry args={[0.62, 0.008, 8, 72]} />
-            <meshBasicMaterial ref={(el) => { outer.current[i] = el; }} color={CYAN} transparent opacity={0.5} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} />
-          </mesh>
-          <mesh renderOrder={5} ref={(el) => { burstMesh.current[i] = el; }}>
-            <torusGeometry args={[0.45, 0.02, 8, 72]} />
-            <meshBasicMaterial ref={(el) => { burstM.current[i] = el; }} color={TEAL_LIGHT} transparent opacity={0.9} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} />
-          </mesh>
-          <sprite scale={[0.85, 0.85, 1]} renderOrder={6}>
-            <spriteMaterial ref={(el) => { coreM.current[i] = el; }} map={glow} color="#e9fffb" transparent opacity={0.9} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-          </sprite>
-        </group>
-      ))}
-    </>
-  );
-}
-
 export default function ExperienceTimeline() {
-  const rig = useMemo(() => makeRig(), []);
+  const rig = careerRig;
   const rigRef = useRef<THREE.Group>(null);
   const live = useMemo<Live>(
     () => ({
       q: 0,
+      zoom: [0,0,0],
       f: -1,
       u: 0,
       prevU: 0,
       vel: 0,
       dir: 1,
-      lit: rig.nodeU.map(() => 0),
-      burst: rig.nodeU.map(() => -10),
-      arrived: rig.nodeU.map(() => false),
-      ball: new THREE.Vector3(0, FALL_H, -6),
-      fall: 0,
+      ball: new THREE.Vector3(...LAND),
+      arrival: 0,
       age: 0,
       travel: 0,
       speed: 0,
       warp: 0,
     }),
-    [rig],
+    [],
   );
   const gen = useMemo(
     () => (r: () => number) => {
@@ -883,13 +645,13 @@ export default function ExperienceTimeline() {
       <group ref={rigRef}>
         <Driver rig={rig} live={live} rigRef={rigRef} />
         {/* parallax particles hugging the path, plus deep dust and bokeh along the whole journey */}
-        <SoftPoints count={900} box={[1, 1, 1]} gen={gen} size={0.02} sizeVar={0.026} opacity={0.9} drift={1.3} depthFade={0.012} seed={31} />
+        <SoftPoints count={600} box={[1, 1, 1]} gen={gen} size={0.02} sizeVar={0.026} opacity={0.9} drift={1.3} depthFade={0.012} seed={31} />
         <SoftPoints count={700} box={[34, 14, 74]} center={[0, 1, -32]} size={0.03} sizeVar={0.04} opacity={0.65} seed={41} depthFade={0.01} />
-        <SoftPoints count={36} box={[26, 11, 70]} center={[0, 1.5, -32]} size={0.55} sizeVar={0.8} opacity={0.1} bokeh seed={43} depthFade={0.006} />
-        <SoftPoints count={40} box={[30, 13, 70]} center={[0, 2, -34]} size={0.4} sizeVar={0.5} opacity={0.12} bokeh seed={47} depthFade={0.006} colors={[CYAN, TEAL]} />
+        <SoftPoints count={18} box={[26, 11, 70]} center={[0, 1.5, -32]} size={0.55} sizeVar={0.8} opacity={0.1} bokeh seed={43} depthFade={0.006} />
+        <SoftPoints count={20} box={[30, 13, 70]} center={[0, 2, -34]} size={0.4} sizeVar={0.5} opacity={0.12} bokeh seed={47} depthFade={0.006} colors={[CYAN, TEAL]} />
         <Path rig={rig} live={live} />
         <Pulses rig={rig} live={live} />
-        <Nodes rig={rig} live={live} />
+        {rig.nodePos.map((p,i)=><CareerModel key={i} index={i} point={p} live={live}/>)}
         <Ball rig={rig} live={live} />
         <Impact live={live} />
         <SpeedLines live={live} />

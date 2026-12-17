@@ -4,7 +4,7 @@
  * arrow keys, dots) goes through `scrollNav.to*` so they all share one eased motion
  * and are cancelable by user input. Falls back to native scrolling without Lenis.
  */
-import { expScroll } from "./expScroll";
+import { expScroll, presentY } from "./expScroll";
 import { EXP_PLATEAU } from "./expTimeline";
 import { workScroll } from "./workScroll";
 
@@ -36,7 +36,40 @@ const topOf = (id: string) => {
   return el ? Math.round(el.getBoundingClientRect().top + window.scrollY) : null;
 };
 
+let shutter: Animation[] = [];
+function stopCut(){
+  for(const animation of shutter) animation.cancel();
+  shutter = [];
+}
+
+// Echo the opening shot when a navigation link skips several screens.
+// The change of camera position occurs while the two shutters meet.
+function cutTo(y:number){
+  stopCut();
+  const panels = document.querySelectorAll<HTMLElement>(".chapter-shutter i");
+  if (panels.length !== 2) return scrollNav.to(y,{immediate:true});
+  const phase = Array.from(panels, (panel,i) => {
+    const away = "translateY("+(i===0 ? -103 : 103)+"%)";
+    return panel.animate([{transform:away},{transform:"translateY(0)"}],
+      {duration:285,easing:"cubic-bezier(.68,0,.3,1)",fill:"forwards"});
+  });
+  shutter=phase;
+  phase[0].onfinish=()=>{
+    if (shutter!==phase) return;
+    scrollNav.cutUntil = performance.now()+250;
+    scrollNav.to(y,{immediate:true});
+    phase[0].onfinish=null;
+    for(const panel of phase) {
+      panel.effect?.updateTiming({duration:480,delay:0,endDelay:0,direction:"reverse",easing:"cubic-bezier(.66,0,.7,.96)"});
+      panel.currentTime=0;
+      panel.play();
+    }
+    phase[0].onfinish=()=>{if(shutter===phase) stopCut();};
+  };
+}
+
 export const scrollNav = {
+  cutUntil:0,
   lenis: null as LenisLike | null,
   /** true while a programmatic snap/nav animation is running */
   animating: false,
@@ -79,23 +112,34 @@ export const scrollNav = {
     }
     const dist = Math.abs(target - l.scroll);
     const vh = window.innerHeight || 900;
-    const duration =
-      opts.duration ?? Math.min(1.6, Math.max(0.7, 0.55 + (dist / vh) * 0.22));
+    const end = workScroll.startY + workScroll.length;
+    const firstRole = expScroll.startY + EXP_PLATEAU[0]*expScroll.length;
+    const crossing = Math.min(l.scroll,target)>=end-4 && Math.max(l.scroll,target)<=firstRole+4;
+    const skills = topOf("skills");
+    const toOrbit = skills != null && Math.min(l.scroll,target)>=presentY()-4 && Math.max(l.scroll,target)<=skills+4;
+    const about = topOf("about");
+    const toAbout = skills != null && Math.min(l.scroll,target)>=skills-4 && Math.max(l.scroll,target)<=(about ?? 0)+4;
+    const toContact = about != null && Math.min(l.scroll,target)>=about-4 && Math.max(l.scroll,target)<=(topOf("contact") ?? 0)+4;
+    const duration = (crossing || toOrbit || toAbout || toContact) && dist>.35*vh
+      ? Math.min(3.25,.55+dist/vh*1.64)
+      : opts.duration ?? Math.min(1.6, Math.max(0.7, 0.55 + (dist / vh) * 0.22));
     this.animating = true;
     l.scrollTo(target, {
-      immediate: opts.immediate,
+      immediate: opts.immediate || window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       duration,
-      easing: easeInOutQuad,
+      easing: t => (1 - Math.cos(Math.PI * t)) / 2,
       lock: false,
       onComplete: () => {
         this.animating = false;
       },
     });
-    if (opts.immediate) this.animating = false;
+    if (opts.immediate || dist<1) this.animating = false;
   },
 
   /** Stop an in-flight programmatic scroll where it is. */
   cancel() {
+    stopCut();
+    this.cutUntil = 0;
     const l = this.lenis;
     if (!l || !this.animating) return;
     this.animating = false;
@@ -113,7 +157,15 @@ export const scrollNav = {
           : pts.find((p) => p.id === id);
     if (!first && id !== "hero") return false;
     if (!this.lenis) return false;
-    this.to(first ? first.y : 0);
+    this.cancel();
+    const enteringLens = id === "work" && window.scrollY < window.innerHeight * .8;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      this.to(first?.y ?? 0, { immediate: true });
+    } else if (first && Math.abs(first.y-window.scrollY)>2.5*window.innerHeight) {
+      cutTo(first.y);
+    } else {
+      this.to(first?.y ?? 0, enteringLens ? { duration: 2.85 } : {});
+    }
     return true;
   },
 };

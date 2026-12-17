@@ -18,11 +18,11 @@ export function makeEnvTexture(gl: THREE.WebGLRenderer): THREE.Texture {
     m.lookAt(0, 0, 0);
     scene.add(m);
   };
-  panel("#1fe3c2", 7, 12, 4, -9, 5, 5);
-  panel("#ffffff", 6, 9, 3, 7, 9, 6);
-  panel("#22d3ee", 5, 14, 2.5, 0, -7, -9);
-  panel("#8ff5e6", 4, 3, 12, 10, 0, -3);
-  panel("#0d8f86", 3, 24, 7, 0, 11, -11);
+  panel("#77d6ed", 3, 12, 4, -9, 5, 5);
+  panel("#fff4de", 8, 9, 3, 7, 9, 6);
+  panel("#397ecf", 3, 14, 2.5, 0, -7, -9);
+  panel("#ffd9a7", 3, 3, 12, 10, 0, -3);
+  panel("#375a81", 2, 24, 7, 0, 11, -11);
   panel("#ffffff", 3, 5, 5, -4, -2, 12);
   const rt = pm.fromScene(scene, 0.035);
   scene.traverse((o) => {

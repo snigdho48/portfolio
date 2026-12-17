@@ -11,14 +11,14 @@ export const TEAL_DEEP = "#0d8f86";
 export const CYAN = "#22d3ee";
 export const TEAL_LIGHT = "#8ff5e6";
 
-/** Station origins along -Z; far plane is 80 so only one is ever in range. */
+/** Leave a flight corridor past the last career milestone (49 units deep). */
 export const STATION_Z = {
   hero: 0,
   work: -40,
   experience: -80,
-  skills: -120,
-  about: -160,
-  contact: -200,
+  skills: -164,
+  about: -204,
+  contact: -244,
 } as const;
 
 export const halfH = (d: number) => d * TAN_HALF;

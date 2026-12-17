@@ -37,6 +37,13 @@ body{margin:0;min-height:100vh;font-family:"IBM Plex Sans","Segoe UI",system-ui,
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), criticalCssPlugin()],
+  server: {
+    host: '0.0.0.0',
+    port: 5173,
+    allowedHosts: [
+      'relaxed-cub-selected.ngrok-free.app'
+    ]
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

@@ -1,0 +1,277 @@
+/* The two halves of the loader share the same horizon as the 3D lettering. */
+.ld-word {
+  font: 700 min(13.5vw, 25vh)/1 Arial, sans-serif;
+  letter-spacing: -.045em;
+}
+.ld-meta { font-family: var(--font-sans); }
+.ld-panel { background-color: #050c10; }
+.ld-panel .ld-fill {
+  background-image: linear-gradient(160deg,#9bfff3,#35e4cd 47%,#edfaff);
+}
+.skip-intro {
+  position:absolute;
+  right:4vw;
+  bottom:5vh;
+  color:#b9d8da;
+  font-size:14px;
+  padding:12px;
+  pointer-events:auto;
+}
+.ld.is-exit .skip-intro { visibility:hidden }
+.site-header .nav-kbd, .cmdk-trigger {display:none}
+.site-header .brand-mark { min-width:44px }
+.site-header .brand-mark img {width:42px;height:42px}
+.site-header .nav-link--cv {border:1px solid currentColor;border-radius:28px;padding:.45rem 1.15rem}
+#hero {position:relative}
+.site-header {position:fixed;inset:0 0 auto;background:linear-gradient(var(--surface-bg),transparent);backdrop-filter:none;border:0}
+.site-header__inner {width:92%;max-width:none}
+.site-header .nav-link {letter-spacing:.025em;text-transform:none;font-size:.96rem}
+#work .work-dot {border-radius:30px}
+#work .work-meta {text-shadow:0 1px 9px #060c13}
+#work .work-meta .journey-lead {-webkit-line-clamp:6}
+#work .work-pin .journey-col {padding-inline:1rem}
+@media(min-width:960px){
+  #work .work-pin .journey-col {margin-left:4vw;max-width:34vw}
+  #work .work-name {font-family:var(--font-sans);font-weight:700;font-size:clamp(2rem,4.35vw,5.2rem)}
+}
+@media(max-width:900px){
+  #work .work-meta .journey-lead {-webkit-line-clamp:3}
+  #work .work-pin .journey-col {padding-block:1rem}
+}
+@media(max-height:610px){
+  #work .work-pin .journey-col {min-height:0}
+  #work .work-chips {margin-block:.6rem}
+  #work .work-dots {margin-top:.8rem}
+}
+.menu-toggle {display:none}
+@media(max-width:959px){
+  .menu-toggle {display:block}
+  .site-nav.open {display:block;position:absolute;top:100%;inset-inline:0;background:var(--surface-bg);padding:1.2rem 6vw}
+  .site-nav.open a {display:block;padding:.85rem 0}
+  .site-header:has(.open) {background:var(--surface-bg)}
+  .work-pin:not(.exp-pin) .work-dots {gap:0;flex-wrap:nowrap}
+  #work .work-dot {padding:14px min(1.6vw,7px);width:.62rem;height:.62rem;min-height:0;box-sizing:content-box;background-clip:content-box}
+  #work .step {flex-shrink:0;width:37px;height:37px}
+  .work-pin:not(.exp-pin) .journey-col {width:calc(100% - 1.5rem)}
+}
+.signature-caption,.signature-foot {
+  position:absolute;
+  inset-inline:0;
+  pointer-events:auto;
+  display:flex;
+  align-items:center;
+  color:#f3fafb;
+  text-shadow:0 2px 12px #030a0f;
+  opacity:calc(1 - var(--hero-split,0)*2);
+}
+.signature-caption {top:61%;flex-direction:column;gap:3.5vh}
+.signature-caption p {
+  display:flex;
+  align-items:center;
+  gap:1em;
+  font-size:clamp(18px,1.9vw,34px);
+  letter-spacing:-.015em;
+}
+.signature-caption i,.signature-foot i {
+  width:.26em;
+  height:.26em;
+  background:#51f5dc;
+  box-shadow:0 0 11px #00ebda80;
+  border-radius:100%;
+  display:inline-block;
+}
+.signature-caption a {
+  padding:.67em 2em;
+  border-radius:60px;
+  background:#0411198c;
+  backdrop-filter:blur(8px);
+  border:1px solid #e6fffee0;
+  transition:background .28s,box-shadow .28s;
+}
+.signature-caption a:hover {background:#0b453e;box-shadow:0 0 32px #00ffd839}
+.signature-foot {bottom:5%;justify-content:space-between;padding:0 5vw;font-size:15px}
+.signature-foot i {height:.66em;width:.66em;margin-right:.65em}
+.signature-foot button {color:#b9d0d3;padding:.4em;font-size:14px}
+.signature-foot button:hover,.skill-story a,.method summary {color:#64f3dd}
+html[data-loader=on] .signature-caption {visibility:hidden}
+html[data-intro]:not([data-loader]) .signature-caption {animation:rise .72s .62s backwards}
+@keyframes rise {from{opacity:0;translate:0 15px}}
+.step {border:1px solid #9cc7cb99;border-radius:50%;width:42px;height:42px;color:#edf9fc;font-size:21px;display:grid;place-items:center}
+.step:hover {border-color:#5ef5de;color:#5ef5de}
+.skill-story {animation:rise .5s both;max-width:30em}
+.skill-story .journey-lead {margin-block:1.2rem}
+.skill-story .tool-list {font-size:15px;color:#aec2c7;margin-bottom:1.25rem}
+.skill-nav {display:flex;align-items:center;gap:1.3rem;margin-top:1.5rem;font-variant-numeric:tabular-nums}
+#skills .journey-col {pointer-events:auto}
+.author {width:clamp(100px,13vw,178px);aspect-ratio:1;object-fit:cover;border-radius:50%;float:right;margin:0 0 1rem 2rem;border:2px solid #60d7cb}
+.method {margin:1.25rem 0;clear:both}
+.method summary {cursor:pointer}
+.method p {margin-top:.5em}
+.field-label {font-size:.86rem;color:#b7c9ce}
+.copy {color:#5ae7d8;margin-left:.8rem}
+#contact .contact-form {gap:.72rem}
+#contact ::placeholder {color:transparent}
+@media(min-width:881px){
+  .journey-mode .work-pin .journey-col {max-width:32vw}
+  .journey-mode .work-pin .work-name {font-size:clamp(2rem,4vw,4.6rem)}
+}
+@media(max-width:880px){
+  .signature-caption {top:55%;gap:3vh}
+  .signature-caption p {font-size:clamp(15px,3.7vw,21px);gap:.64em}
+  .signature-foot span {display:none}
+  .signature-foot {font-size:14px;bottom:8%}
+  .signature-foot button {font-size:13px}
+  .site-header .brand-mark img {width:35px;height:35px}
+  .site-header .nav-link--cv {padding:.36rem .85rem}
+  .work-dots {gap:.48rem}
+  .skill-story .journey-lead,.skill-story .tool-list {font-size:14px;margin-block:.6rem}
+  .skill-nav {margin-top:.7rem}
+  #skills .journey-col {justify-content:flex-end;pointer-events:none}
+  #skills .journey-col :is(a,button) {pointer-events:auto}
+  .skill-story {max-width:100%}
+}
+@media(max-height:550px) and (orientation:landscape) {
+  .signature-caption {top:62%}
+  .signature-caption p {font-size:15px}
+  .signature-caption a {padding:.36em 1.2em}
+  .signature-foot {bottom:3%;font-size:12px}
+}
+@media(prefers-reduced-motion:reduce) { .signature-caption,.skill-story {animation:none!important} }
+
+/* Brushed chrome and mint, shared by the opening and Work. */
+.ld-panel {background-image:radial-gradient(ellipse at center,#12313755,transparent 70%)}
+.ld-count {font-variant-numeric:tabular-nums}
+.site-header {background:linear-gradient(180deg,#070c11e6,transparent)}
+body:has(.journey-mode) .site-header {color:#edf6fb}
+.site-header .site-header__inner {padding-block:clamp(10px,2.4vh,26px)}
+.site-header .site-nav .nav-link {font-weight:500;letter-spacing:.015em}
+.site-header .site-nav .nav-link:hover {color:#77ffe5}
+.signature-caption {gap:clamp(20px,4vh,52px)}
+.signature-caption p {font-size:clamp(16px,1.62vw,27px);color:#d6e5e8;font-weight:400;letter-spacing:.01em}
+.signature-caption a, #work .journey-cta {
+  display:inline-flex;align-items:center;justify-content:center;gap:1.15rem;
+  min-height:49px;border:1px solid #affff1;background:linear-gradient(135deg,#a7ffec,#47dec7);
+  color:#051b1e;font-weight:600;letter-spacing:-.01em;text-shadow:none;
+  padding:.76em 1.65em;border-radius:4rem;box-shadow:0 6px 36px #19dfbb20;
+  transition:box-shadow .4s,transform .4s,filter .4s;
+}
+.signature-caption a svg {font-size:1.25em;transition:transform .4s}
+.signature-caption a:hover,#work .journey-cta:hover {filter:brightness(1.11);transform:translateY(-2px);box-shadow:0 8px 38px #1be4c539}
+.signature-caption a:hover svg {transform:translateY(3px)}
+.signature-foot {color:#c1d3d7;font-size:14px}
+.signature-foot button,.signature-foot span,.signature-foot a {display:inline-flex;align-items:center;gap:.54em}
+.signature-foot svg {width:17px;height:17px;color:#6ae2d2;transition:transform .55s}
+.signature-foot button:hover svg {transform:rotate(-300deg)}
+.signature-foot i {margin:0;box-shadow:0 0 0 4px #50fbd417,0 0 15px #3cfdd895}
+@media(min-width:881px){
+  .signature-foot {display:grid;grid-template-columns:1fr auto 1fr}
+  .signature-foot a {justify-self:start}
+  .signature-foot span {justify-self:end}
+}
+#work .work-chip {border:0;background:#bbf3ff10;color:#d1e6eb;padding:.34em .84em}
+#work .work-counter {font-variant-numeric:tabular-nums}
+#work .work-name {letter-spacing:-.05em}
+#work .work-meta .journey-lead {line-height:1.56;color:#cad9df}
+.step {transition:background-color .3s,color .3s,border-color .3s}
+.step:hover {background-color:#31d3bf19}
+@media(max-width:880px){
+  .signature-foot span {display:none}
+  .signature-caption p {font-size:clamp(13px,3.76vw,19px)}
+  .signature-caption {top:54%}
+  .signature-foot {bottom:max(5%,env(safe-area-inset-bottom))}
+  #work .work-pin .journey-col {background:linear-gradient(150deg,#0b1920ed,#080d12ef);border-color:#a2f7fc1c;border-radius:22px}
+  #work .work-dot {border-radius:50%;background-clip:content-box}
+  #work .work-meta .journey-lead {line-height:1.4}
+  #work .journey-cta {min-height:44px;padding:.6em 1.3em}
+}
+@media(max-height:560px) and (orientation:landscape) {
+  .signature-caption {top:60%;gap:10px}
+  .signature-foot {bottom:3%}
+  .signature-caption a {min-height:38px;padding:.34em 1em}
+}
+@media(prefers-reduced-motion:reduce) {
+  .signature-caption a,.signature-caption a svg,.signature-foot svg,.step {transition:none}
+}
+
+.career-pin {color:#ebf8f8;isolation:isolate}
+/* These heights set the scroll coordinates. Even a brief CSS transition
+   makes the measured anchors differ from the resting section positions. */
+#journey-track,.journey-overlay,.journey-station {transition-property:none}
+.career-story {position:relative;margin-left:6vw;width:min(38vw,555px);pointer-events:auto;text-shadow:0 2px 16px #050a10}
+.career-kicker {display:flex;align-items:center;gap:.7em;font:600 .73rem/1.3 var(--font-sans);text-transform:uppercase;letter-spacing:.17em;color:#83e9d7}
+.career-kicker i {width:1.85rem;height:2px;background:#55e2cb}
+.career-kicker span {opacity:.55}
+.career-dates {margin:1.45rem 0 .5rem;font-size:.96rem;letter-spacing:.025em;color:#b8cdd1}
+.career-story h2,.career-dialog h2 {font:600 clamp(2.3rem,4.7vw,5.1rem)/.99 var(--font-sans);letter-spacing:-.054em;color:#f3fafb;text-wrap:balance}
+.career-role {font-size:clamp(.96rem,1.37vw,1.26rem);color:#74e1cb;margin-top:.7rem}
+.career-storyline {font-size:clamp(1rem,1.32vw,1.2rem);line-height:1.53;color:#d8e4e7;margin:1.15rem 0 .85rem}
+.career-tech {display:flex;gap:.54rem;flex-wrap:wrap;list-style:none;padding:0;margin:0}
+.career-tech li {font-size:.78rem;padding:.28rem .65rem;background:#14262cdc;border-radius:1em;color:#cae2e6}
+.career-more {display:inline-flex;align-items:center;gap:.95em;min-height:44px;color:#a4f4e3;font-weight:600;margin-top:.65rem}
+.career-more:hover span {transform:translate(2px,-2px)}
+.career-more span {transition:transform .25s}
+.career-timeline {position:absolute;bottom:max(4.5vh,18px);left:6vw;right:6vw;display:grid;grid-template-columns:repeat(3,1fr);pointer-events:auto}
+.career-timeline button {position:relative;display:grid;text-align:left;gap:.15rem;padding:14px 10px 4px 0;color:#a9bfc5;font-variant-numeric:tabular-nums}
+.career-timeline button::before {content:"";height:1px;background:#527270;position:absolute;top:0;left:0;right:0}
+.career-timeline button:last-child::before {background:linear-gradient(90deg,#527270,transparent)}
+.career-timeline button i {position:absolute;top:-3.5px;width:8px;height:8px;background:#46646a;border-radius:50%;transition:background-color .35s,box-shadow .35s}
+.career-timeline button span {font-weight:600}
+.career-timeline button small {color:#9eb2b8;font-size:.79rem}
+.career-timeline button[aria-current=true] {color:#92ffe6}
+.career-timeline button[aria-current=true] i {background:#8cffe2;box-shadow:0 0 0 4px #30d6b82b,0 0 14px #24e2bd88}
+.career-dialog {color:#ecf9f8;background:#101c24;border:1px solid #456068;border-radius:18px;padding:0;margin:auto;max-height:min(78dvh,690px);width:min(calc(100vw - 32px),600px);overflow:auto;overscroll-behavior:contain;pointer-events:auto}
+.career-dialog::backdrop {background:#010609c9;backdrop-filter:blur(6px)}
+.career-dialog>div {padding:clamp(20px,4vw,42px)}
+.career-dialog-head {display:flex;align-items:center;justify-content:space-between}
+.career-dialog-head button {font:300 1.6em/1 var(--font-sans);width:44px;height:44px;border:1px solid #40555d;border-radius:50%}
+.career-dialog h2 {font-size:clamp(2rem,4vw,3rem)}
+.career-dialog ul {margin:1.2rem 0 0;padding-left:1rem;list-style:disc}
+.career-dialog li {margin-top:.6rem;color:#cbdae0;line-height:1.46}
+.career-dialog li::marker {color:#7ce9d2}
+@media (max-aspect-ratio:1/1) {
+  .career-story {margin:0;position:absolute;bottom:calc(7.8vh + 38px);inset-inline:4vw;width:auto;background:linear-gradient(135deg,#0c1e25ed,#0a1016ed);border:1px solid #a8ecf01d;border-radius:19px;padding:clamp(14px,4vw,24px)}
+  .career-kicker {font-size:.67rem}
+  .career-dates {margin:.7rem 0 .35rem;font-size:.78rem}
+  .career-story h2 {font-size:clamp(1.65rem,6.6vw,2.95rem)}
+  .career-role {margin-top:.3rem;font-size:.92rem}
+  .career-storyline {font-size:clamp(.86rem,3.65vw,1.05rem);line-height:1.43;margin:.68rem 0}
+  .career-tech li {font-size:.69rem}
+  .career-more {margin-top:0;font-size:.87rem}
+  .career-timeline {inset-inline:6vw;bottom:max(2.3vh,env(safe-area-inset-bottom));gap:0}
+  .career-timeline button {padding-top:12px;font-size:.9rem}
+  .career-timeline button small {font-size:.68rem}
+}
+@media (max-height:600px) and (orientation:landscape){
+  .career-story {width:45vw;margin-left:4vw;padding-top:6px}
+  .career-dates {margin:.4rem 0}
+  .career-story h2 {font-size:clamp(1.6rem,3.7vw,2.25rem)}
+  .career-role,.career-storyline {font-size:.81rem;line-height:1.35;margin-block:.35rem}
+  .career-tech {display:none}
+  .career-timeline {bottom:9px}
+  .career-timeline button small {display:none}
+  .career-more {margin-top:0}
+}
+@media (prefers-reduced-motion:reduce) {
+  .career-more span,.career-timeline button i {transition:none}
+}
+
+.career-actions {display:flex;align-items:center;gap:1.4rem;margin-top:.58rem}
+.career-actions .career-more {margin:0}
+.career-turn {display:inline-flex;align-items:center;gap:.45em;min-height:44px;color:#c4d8dc;font-size:.88rem}
+.career-turn span {font-size:1.3em;color:#89e8d6}
+.career-actions button:hover {color:white}
+@media(max-aspect-ratio:1/1) {
+  .career-actions {margin-top:.15rem}
+  .career-turn {font-size:.83rem}
+}
+@media(max-height:735px) and (max-aspect-ratio:1/1) {
+  .career-story {bottom:calc(6vh + 34px);padding:12px 16px}
+  .career-dates {margin:.3rem 0}
+  .career-storyline {margin:.35rem 0;font-size:.83rem}
+  .career-tech {display:none}
+  .career-timeline button small {display:none}
+}
+@media(max-height:600px) and (orientation:landscape) {
+  .career-actions {margin-top:0}
+  .career-turn{font-size:.76rem}
+}

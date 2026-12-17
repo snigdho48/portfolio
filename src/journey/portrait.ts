@@ -1,5 +1,6 @@
-import { REF_ASPECT, SUN_NDC, SUN_D, halfH, halfW, clamp01 } from "./layout";
-import { pathAt } from "./workPath";
+import type { Vector3 } from "three";
+import { STATION_Z, ndcToLocal, REF_ASPECT, SUN_NDC, SUN_D, halfH, halfW, clamp01 } from "./layout";
+import { panelPose, pathAt } from "./workPath";
 import type { StationKey } from "./stationVisibility";
 
 /** Narrowest aspect the portrait tuning is authored for (390x844 ~ 0.46). */
@@ -21,7 +22,7 @@ const narrowQ = (aspect: number) => clamp01((REF_ASPECT - aspect) / 0.6) * clamp
 export function stationScale(id: StationKey, aspect: number) {
   const k = fitK(aspect);
   const p = portraitAmount(aspect);
-  if (id === "work") return k * (1 - 0.2 * p) * (1 - 0.26 * narrowQ(aspect));
+  if (id === "work") return k * (1 - 0.26 * narrowQ(aspect));
   if (id === "skills") return k * (1 - 0.34 * p);
   return k;
 }
@@ -47,14 +48,14 @@ export function stationShift(id: StationKey, aspect: number, out: [number, numbe
       // portrait weight fades out towards square/landscape windows
       const pw = p * clamp01((1.2 - aspect) / 0.4);
       out[0] = -_w.nx * halfW(8) * k * pw;
-      out[1] = (0.13 - _w.ny * k) * halfH(8) * pw;
+      out[1] = (.35 * halfH(8 + 5.8 * p) - _w.ny * halfH(8)) * k * pw;
       // narrow landscape (tablet 4:3): push the panel chain right, clear of the fixed-width copy column
       out[0] += narrowQ(aspect) * 0.95 * halfW(8);
       break;
     }
     case "skills": {
       out[0] = -SUN_NDC[0] * halfW(SUN_D) * k * p;
-      out[1] = (-0.07 - SUN_NDC[1] * k) * halfH(SUN_D) * p;
+      out[1] = (.33 * halfH(SUN_D + 14 * p) - SUN_NDC[1] * halfH(SUN_D)) * k * p;
       break;
     }
     case "about":
@@ -64,4 +65,31 @@ export function stationShift(id: StationKey, aspect: number, out: [number, numbe
       break;
   }
   return out;
+}
+
+const workAim=panelPose(0,{x:0,y:0,z:0,rotY:0,bright:0,fade:0,front:0,scale:1});
+const skillAim=ndcToLocal(SUN_NDC[0],SUN_NDC[1],SUN_D);
+
+
+const shift: [number, number] = [0, 0];
+
+// Use the same coordinate transform for the scene, camera and projected flare.
+export function stationOrigin(id: StationKey, width: number, height: number, scale: number, out: Vector3) {
+  const aspect = width / height;
+  const extraDepth = id === "work" ? 5.8 : id === "skills" ? 14 : 0;
+  if (width <= 900 && aspect <= 1.16 && (id === "work" || id === "skills")) {
+    const aim = id === "work" ? workAim : skillAim;
+    return out.set(
+      -aim.x * scale,
+      (halfH(extraDepth - aim.z) * 0.35 - aim.y) * scale,
+      STATION_Z[id] - extraDepth * scale,
+    );
+  }
+  const [x, y] = stationShift(id, aspect, shift);
+  return out.set(x, y, STATION_Z[id] - extraDepth * portraitAmount(aspect) * scale);
+}
+
+export function sunPosition(width: number, height: number, out: Vector3) {
+  const scale = stationScale("skills", width / height);
+  return stationOrigin("skills", width, height, scale, out).addScaledVector(skillAim, scale);
 }

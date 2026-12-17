@@ -3,8 +3,8 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { useJourneyProgress } from "./JourneyProgressContext";
 import { stationActive, type StationKey } from "./stationVisibility";
-import { STATION_Z, REF_ASPECT } from "./layout";
-import { stationScale, portraitAmount, stationShift } from "./portrait";
+import { STATION_Z, REF_ASPECT, smooth } from "./layout";
+import { stationScale, portraitAmount, stationOrigin } from "./portrait";
 
 type Fadeable = {
   mat: THREE.Material;
@@ -31,12 +31,15 @@ export default function StationGroup({
   const frame = useRef(0);
   const last = useRef(-1);
   const size = useThree((s) => s.size);
-  const shiftRef = useRef<[number, number]>([0, 0]);
 
   useFrame(() => {
     const g = ref.current;
     if (!g) return;
     let active = stationActive(progressRef.current, id);
+    if (id === "work" && progressRef.current < .16) active *= smooth((progressRef.current-.12)/.04);
+    if (id === "work") active *= 1-smooth((progressRef.current-.233)/.037);
+    if (id === "experience") active *= smooth((progressRef.current-.325)/.045) * (1-smooth((progressRef.current-.437)/.051));
+    if (id === "skills") active *= 1-smooth((progressRef.current-.642)/.032);
     if (id === "work" && flyActiveRef.current) active = 1;
     const vis = active > 0.001;
     if (g.visible !== vis) g.visible = vis;
@@ -53,8 +56,7 @@ export default function StationGroup({
     } else {
       g.scale.setScalar(stationScale(id, aspect));
     }
-    const sh = stationShift(id, aspect, shiftRef.current);
-    g.position.set(sh[0], sh[1], STATION_Z[id]);
+    stationOrigin(id, size.width, size.height, g.scale.z, g.position);
 
     if (frame.current++ % 90 === 0 || list.current.length === 0) {
       const mats = new Set<THREE.Material>();

@@ -1,94 +1,136 @@
-import { useRef } from "react";
-import { fx } from "./scrollFx";
 import { useFrame } from "@react-three/fiber";
+import { useMemo,useRef,type RefObject } from "react";
 import * as THREE from "three";
-import StationGroup from "./StationGroup";
-import SoftPoints from "./SoftPoints";
 import { getRadialGlow } from "./glow";
-import { TEAL, TEAL_DEEP, TEAL_LIGHT, CYAN, ndcToLocal } from "./layout";
-import MotionPoints from "./MotionPoints";
+import { halfH, smooth } from "./layout";
+import type { ContactFlight } from "./contactFlight";
+import { Avionics, SolarGlass } from "./RelayFinish";
+import { relayArrival, relayPulse } from "./transitions";
 import { useJourneyProgress } from "./JourneyProgressContext";
-import { acRings } from "./transitions";
-import { portraitAmount } from "./portrait";
+import { prefersReducedMotion } from "@/utils/heroCapabilities";
+import StationGroup from "./StationGroup";
 
-const CENTER = ndcToLocal(0, -0.1, 11);
+const silver={color:"#cfdfeb",roughness:.32,metalness:.83,envMapIntensity:1.16};
+const gold={...silver,color:"#ffba63",emissive:"#69320c",envMapIntensity:.65,roughness:.49};
+const carbon={...silver,color:"#334456",roughness:.46};
 
-const RINGS = [
-  { r: 1.1, t: 0.03, tilt: 0.0, c: TEAL_LIGHT, o: 0.95, s: 0.35 },
-  { r: 1.7, t: 0.022, tilt: 0.28, c: TEAL, o: 0.85, s: -0.22 },
-  { r: 2.35, t: 0.02, tilt: -0.4, c: CYAN, o: 0.7, s: 0.16 },
-  { r: 3.05, t: 0.016, tilt: 0.55, c: TEAL, o: 0.55, s: -0.12 },
-  { r: 3.8, t: 0.014, tilt: -0.2, c: TEAL_DEEP, o: 0.5, s: 0.08 },
-  { r: 4.6, t: 0.012, tilt: 0.1, c: TEAL_DEEP, o: 0.35, s: -0.05 },
-];
-
-const SPARKS = 60;
-function sparksUpdate(t: number, pos: Float32Array) {
-  for (let i = 0; i < SPARKS; i++) {
-    const r = RINGS[i % RINGS.length];
-    const th = i * 2.399 + t * r.s * 2.2;
-    const k = i * 3;
-    pos[k] = CENTER.x + Math.cos(th) * r.r;
-    pos[k + 1] = CENTER.y + Math.sin(th) * r.r * Math.cos(r.tilt);
-    pos[k + 2] = CENTER.z + Math.sin(th) * r.r * Math.sin(r.tilt) * 0.6;
-  }
+function ArrayWing({side}:{side:number}){
+  return <group position-x={side*1.26} rotation-x={-.28}>
+    <mesh rotation-z={Math.PI/2}><cylinderGeometry args={[.062,.062,2.83,8]}/><meshStandardMaterial {...silver}/></mesh>
+    {[-.585,.585].map(x=><group key={x} position-x={x}>
+      <mesh><boxGeometry args={[1.14,1.35,.085]}/><meshStandardMaterial {...silver}/></mesh>
+      <SolarGlass/>
+    </group>)}
+  </group>;
 }
 
-/** Portal made of thin glowing rings and a soft core - never a full-frame wash. */
-export default function ContactPortal() {
-  const rings = useRef<(THREE.Mesh | null)[]>([]);
-  const core = useRef<THREE.Sprite>(null);
-  const metal = useRef<THREE.Mesh>(null);
-  const glow = getRadialGlow();
-  const { progressRef } = useJourneyProgress();
+function Antenna({tip}:{tip:RefObject<THREE.Mesh | null>}){
+  const dish=useMemo(()=>Array.from({length:18},(_,i)=>{
+    const r=i/17;
+    return new THREE.Vector2(.6*r,.26*r*r);
+  }),[]);
+  return <group rotation={[.9,0,-.29]} position={[.03,.36,.42]}>
+    <mesh><latheGeometry args={[dish,56]}/><meshStandardMaterial {...silver} side={THREE.DoubleSide}/></mesh>
+    <mesh rotation-x={Math.PI/2} position-y={.26}><torusGeometry args={[.6,.021,8,56]}/><meshBasicMaterial color="#beeaff"/></mesh>
+    {[0,1,2].map(i=><group key={i} rotation-y={i*Math.PI*2/3}>
+      <mesh position={[.29,.45,0]} rotation-z={1.01}>
+        <cylinderGeometry args={[.009,.012,.673,8]}/><meshStandardMaterial {...silver}/>
+      </mesh>
+    </group>)}
+    <mesh position-y={.32}><cylinderGeometry args={[.018,.049,.69,12]}/><meshStandardMaterial {...gold}/></mesh>
+    <mesh position-y={.65}><cylinderGeometry args={[.09,.064,.17,12]}/><meshStandardMaterial {...carbon}/></mesh>
+    <mesh ref={tip} position-y={.75}><sphereGeometry args={[.044,12,8]}/><meshBasicMaterial color="#75fff4"/></mesh>
+    <sprite position-y={.78} scale={[.52,.52,1]}>
+      <spriteMaterial map={getRadialGlow()} color="#49ffe6" blending={THREE.AdditiveBlending} transparent depthWrite={false}/>
+    </sprite>
+  </group>;
+}
 
-  const portalG = useRef<THREE.Group>(null);
-  useFrame(({ size }) => {
-    const t = fx.t;
-    portalG.current?.scale.setScalar(1 + 0.3 * portraitAmount(size.width / size.height));
-    const ex = acRings(progressRef.current);
-    rings.current.forEach((m, i) => {
-      if (!m) return;
-      // About -> Contact: the rings expand from the centre, outer ones a beat later
-      const e = Math.min(1, Math.max(0, (ex * 1.35 - i * 0.07) / 0.65));
-      m.scale.setScalar(Math.max(1e-3, 1 - Math.pow(1 - e, 3)));
-      m.rotation.z = t * RINGS[i].s;
-      m.rotation.x = RINGS[i].tilt + Math.sin(t * 0.4 + i) * 0.05;
-    });
-    if (metal.current) {
-      metal.current.scale.setScalar(Math.max(1e-3, 1 - Math.pow(1 - Math.min(1, ex * 2), 3)));
-      metal.current.rotation.set(1.1 + Math.sin(t * 0.3) * 0.15, t * 0.35, 0);
+// Project the contact illustration into the empty part of the layout, including
+// when the form wraps or the mobile keyboard changes the viewport.
+export default function ContactPortal({flight}:{flight:ContactFlight}){
+  const {progressRef,pointerRef}=useJourneyProgress();
+  const tip=useRef<THREE.Mesh>(null);
+  const right=useRef<THREE.Group>(null);
+  const left=useRef<THREE.Group>(null);
+  const echo=useRef<THREE.Mesh<THREE.TorusGeometry,THREE.MeshBasicMaterial>>(null);
+  const body=useRef<THREE.Group>(null);
+  const anchor=useRef<HTMLElement|null>(null);
+  const rig=useRef<THREE.Group>(null);
+  const waves=useRef<THREE.Group>(null);
+  const calm=useMemo(()=>prefersReducedMotion(),[]);
+  useFrame(({clock,size},dt)=>{
+    const parent=rig.current,unit=body.current;
+    if(!parent||!unit||!parent.parent?.visible||!waves.current)return;
+    if(!anchor.current?.isConnected)anchor.current=document.querySelector(".relay-window");
+    if(!anchor.current)return;
+    const rect=anchor.current.getBoundingClientRect();
+    const p=progressRef.current;
+    const arrival=calm?1:relayArrival(p);
+    const settle=calm?1:smooth((p-.957)/.032);
+    const pulse=calm?1:relayPulse(p);
+    const units=2*halfH(11)/size.height;
+    const resting=Math.min(rect.width/7.45,rect.height/3.72);
+    const approach=Math.min(size.width*.116,size.height*.117);
+    const scale=THREE.MathUtils.lerp(approach,resting,settle)*units;
+    const t=calm?0:clock.elapsedTime;
+    parent.position.set(
+      (rect.x+rect.width*.5-size.width*.5)*units*settle,
+      THREE.MathUtils.lerp(-size.height*.115,size.height*.5-rect.top-rect.height*.5,settle)*units,
+      -11
+    );
+    parent.scale.setScalar(Math.max(.001,scale*arrival));
+    unit.position.y=.095*Math.sin(t*.83);
+    unit.rotation.x=THREE.MathUtils.damp(unit.rotation.x,-.24+.08*Math.cos(t*.36)-(calm?0:pointerRef.current.y*.16),5,dt);
+    unit.rotation.y=THREE.MathUtils.damp(unit.rotation.y,-.25+.21*Math.sin(t*.31)+(calm?0:pointerRef.current.x*.38),5,dt);
+    unit.rotation.z=.26+.08*Math.cos(t*.4)-(1-arrival)*.84;
+    const fold=calm?0:1.34*(1-smooth((p-.919)/.04));
+    if(right.current)right.current.rotation.y=fold;
+    if(left.current)left.current.rotation.y=-fold;
+    if(tip.current && echo.current){
+      tip.current.getWorldPosition(flight.receiver);
+      const ring=echo.current;
+      ring.visible=pulse>0 && pulse<1;
+      if(ring.visible){
+        ring.position.copy(flight.receiver);
+        parent.worldToLocal(ring.position);
+        ring.scale.setScalar(.11+3.25*pulse);
+        ring.material.userData.mul=.82*smooth(pulse/.12)*(1-smooth(pulse/.85));
+      }
     }
-    core.current?.scale.setScalar(3.4 + Math.sin(t * 1.4) * 0.15);
+    waves.current.children.forEach((mesh,i)=>{
+      const phase=(t*.35+i/3)%1;
+      mesh.scale.setScalar(.62+phase*2.66);
+      const material=(mesh as THREE.Mesh<THREE.TorusGeometry,THREE.MeshBasicMaterial>).material;
+      material.userData.mul=.42*smooth(phase/.16)*(1-smooth(phase))*pulse;
+    });
   });
-
-  return (
-    <StationGroup id="contact">
-      <group ref={portalG} position={CENTER}>
-        <sprite scale={[9, 9, 1]}>
-          <spriteMaterial map={glow} color={TEAL} transparent opacity={0.4} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-        </sprite>
-        <sprite ref={core} scale={[3.4, 3.4, 1]}>
-          <spriteMaterial map={glow} color={TEAL_LIGHT} transparent opacity={1} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-        </sprite>
-        <mesh ref={metal} renderOrder={3}>
-          <torusGeometry args={[1.45, 0.06, 20, 160]} />
-          <meshPhysicalMaterial color="#9ff7ea" metalness={1} roughness={0.2} envMapIntensity={1.8} emissive="#0d8f86" emissiveIntensity={0.5} />
-        </mesh>
-        {RINGS.map((r, i) => (
-          <mesh
-            key={i}
-            ref={(el) => {
-              rings.current[i] = el;
-            }}
-          >
-            <torusGeometry args={[r.r, r.t, 8, 160]} />
-            <meshBasicMaterial color={r.c} transparent opacity={r.o} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} />
-          </mesh>
-        ))}
+  return <StationGroup id="contact">
+    <group ref={rig}>
+      <group ref={waves} position={[0,.13,-1.4]} rotation={[.72,.1,.22]}>
+        {[0,1,2].map(i=><mesh key={i}>
+          <torusGeometry args={[1,.006,6,128]}/>
+          <meshBasicMaterial transparent color="#78ddd5" depthWrite={false} blending={THREE.AdditiveBlending}/>
+        </mesh>)}
       </group>
-      <MotionPoints count={SPARKS} update={sparksUpdate} size={0.16} opacity={0.9} />
-      <SoftPoints count={520} box={[22, 12, 12]} center={[0, 0, -11]} size={0.018} sizeVar={0.02} opacity={0.6} seed={71} drift={0.6} />
-    </StationGroup>
-  );
+      <mesh ref={echo} visible={false} rotation={[.54,0,.18]}>
+        <torusGeometry args={[1,.009,8,128]}/>
+        <meshBasicMaterial transparent color="#80fff4" depthWrite={false} blending={THREE.AdditiveBlending}/>
+      </mesh>
+      <group ref={body}>
+        <group ref={right} position-x={.57}><ArrayWing side={1}/></group>
+        <group ref={left} position-x={-.57}><ArrayWing side={-1}/></group>
+        <Avionics/>
+        {[-.52,.52].map(y=><mesh key={y} position-y={y}>
+          <boxGeometry args={[1.12,.12,.98]}/><meshStandardMaterial {...silver}/>
+        </mesh>)}
+        <mesh position={[0,-.2,.48]}><boxGeometry args={[.81,.32,.1]}/><meshStandardMaterial {...carbon}/></mesh>
+        {[-.25,0,.25].map(x=><mesh key={x} position={[x,-.2,.54]}>
+          <boxGeometry args={[.15,.034,.018]}/><meshBasicMaterial color="#89fff8"/>
+        </mesh>)}
+        <Antenna tip={tip}/>
+      </group>
+    </group>
+  </StationGroup>;
 }
+

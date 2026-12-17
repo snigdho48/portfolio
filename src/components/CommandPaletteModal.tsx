@@ -23,10 +23,7 @@ export default function CommandPaletteModal({ open, onOpenChange }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onOpenChange]);
 
-  useEffect(() => {
-    onOpenChange(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.pathname]);
+
 
   const goSection = (id: string) => {
     onOpenChange(false);
@@ -34,7 +31,7 @@ export default function CommandPaletteModal({ open, onOpenChange }: Props) {
       navigate(`/#${id}`);
       return;
     }
-    if (!scrollNav.toSection(id)) document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
+    if (!scrollNav.toSection(id)) document.getElementById(id)?.scrollIntoView();
   };
 
   const copyEmail = async () => {
