@@ -48,9 +48,7 @@ export function hasWebGL(): boolean {
   try {
     const canvas = document.createElement("canvas");
     const gl =
-      canvas.getContext("webgl2") ||
-      canvas.getContext("webgl") ||
-      canvas.getContext("experimental-webgl");
+      canvas.getContext("webgl2");
     glChecked = Boolean(gl);
   } catch {
     glChecked = false;
@@ -58,12 +56,7 @@ export function hasWebGL(): boolean {
   return glChecked;
 }
 
-/** The 3D journey is used everywhere WebGL exists - capability heuristics only pick a quality tier. */
-export function shouldUseHero3D(): boolean {
-  return hasWebGL();
-}
-
-/** Lower quality tier (DPR 1, no bloom / DOF / glass / shadows / trail). Never disables the 3D scene. */
+/** Use native CSS pixel resolution and skip the full-screen optical pass. */
 export function isLowTier(): boolean {
   return isLowPowerDevice() || isCoarsePointer() || isNarrowViewport();
 }

@@ -1,3 +1,4 @@
+import { fx } from "./scrollFx";
 import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef, type RefObject } from "react";
 import * as THREE from "three";
@@ -37,7 +38,8 @@ export default function Aperture({ hover }: { hover: RefObject<boolean> }) {
   const { progressRef } = useJourneyProgress();
   const uniforms = useMemo(() => ({ opening: { value: 0 } }), []);
   const calm = useRef(prefersReducedMotion());
-  useFrame((_, dt) => {
+  useFrame(() => {
+    const dt=fx.delta;
     if (!plate.current || progressRef.current > .12) return;
     const travel = smooth((progressRef.current - .013) / .049);
     const aperture = plate.current.material.uniforms.opening;

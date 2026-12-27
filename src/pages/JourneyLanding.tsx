@@ -33,7 +33,7 @@ function FlyArriveBridge() {
   return null;
 }
 
-/** Desktop scroll-driven 3D journey — dynamically imported so mobile never loads three/R3F. */
+/** Shared WebGL 2 journey with responsive chapter layouts. */
 export default function JourneyLanding() {
   return (
     <JourneyProgressProvider>

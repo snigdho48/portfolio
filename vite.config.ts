@@ -36,14 +36,12 @@ body{margin:0;min-height:100vh;font-family:"IBM Plex Sans","Segoe UI",system-ui,
 }
 
 export default defineConfig({
+  // Keep the loader's import.meta.url next to its bundled Basis worker in dev.
+  // Prebundling otherwise resolves both asset URLs against node_modules/.vite/.
+  optimizeDeps: { exclude: ["three/examples/jsm/loaders/KTX2Loader.js"] },
+  server: {host: '127.0.0.1',port: 5194,strictPort:true},
+  preview: {host: '127.0.0.1',port: 5195,strictPort:true},
   plugins: [react(), tailwindcss(), criticalCssPlugin()],
-  server: {
-    host: '0.0.0.0',
-    port: 5173,
-    allowedHosts: [
-      'relaxed-cub-selected.ngrok-free.app'
-    ]
-  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
@@ -85,8 +83,8 @@ export default defineConfig({
               return "vendor";
             }
           }
-          // Do not force /src/journey into a named chunk — that created a
-          // static entry→journey import and pulled three.js onto mobile.
+          // Do not force /src/journey into a named chunk â€” that created a
+          // static entryâ†’journey import and pulled three.js onto mobile.
         },
       },
     },

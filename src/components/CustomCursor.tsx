@@ -32,10 +32,23 @@ export default function CustomCursor() {
     let hovering = false;
     let raf = 0;
 
+    const tick = () => {
+      rx += (x - rx) * 0.18;
+      ry += (y - ry) * 0.18;
+      const settled = Math.abs(x - rx) < 0.01 && Math.abs(y - ry) < 0.01;
+      if (settled) {
+        rx = x;
+        ry = y;
+      }
+      ring.style.transform = `translate3d(${rx}px, ${ry}px, 0) scale(${hovering ? 1.55 : 1})`;
+      raf = settled ? 0 : requestAnimationFrame(tick);
+    };
+
     const onMove = (e: PointerEvent) => {
       x = e.clientX;
       y = e.clientY;
       dot.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      if (!raf) raf = requestAnimationFrame(tick);
     };
 
     const onOver = (e: PointerEvent) => {
@@ -44,13 +57,7 @@ export default function CustomCursor() {
         target?.closest("a, button, [role='button'], input, textarea, .work-card"),
       );
       ring.classList.toggle("is-hover", hovering);
-    };
-
-    const tick = () => {
-      rx += (x - rx) * 0.18;
-      ry += (y - ry) * 0.18;
-      ring.style.transform = `translate3d(${rx}px, ${ry}px, 0) scale(${hovering ? 1.55 : 1})`;
-      raf = requestAnimationFrame(tick);
+      if (!raf) raf = requestAnimationFrame(tick);
     };
 
     window.addEventListener("pointermove", onMove, { passive: true });

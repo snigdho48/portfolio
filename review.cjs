@@ -2,7 +2,7 @@ const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 (async()=>{
- const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+ const browser=await (await import('./browser.mjs')).launch();
  const errors=[];
  try{
  fs.mkdirSync('review',{recursive:true});
@@ -14,7 +14,7 @@ const fs=require('node:fs');
  await p.screenshot({path:'review/'+width+'-'+n+'.jpg',quality:93});
  console.log(width,n,await p.evaluate(()=>[Math.round(scrollY),document.body.scrollWidth]));
  };
- await p.goto('http://127.0.0.1:5186/');
+ await p.goto('http://127.0.0.1:5195/');
  await p.waitForSelector('.journey-canvas canvas[data-ready]');
  await p.waitForFunction(()=>!document.documentElement.dataset.loader);
  await p.waitForTimeout(2200);
@@ -41,6 +41,7 @@ const fs=require('node:fs');
  assert.equal(await p.locator('.work-dot[aria-current=true]').getAttribute('aria-label').then(x=>x.startsWith('02')),true);
  for(const id of ['exp:0','exp:1','exp:2','skills','about','contact']){
  await jump(id);
+ if(id==='contact') await p.waitForFunction(()=>getComputedStyle(document.querySelector("#contact .journey-contact")).opacity>.98);
  await snap(id.replace(':',''));
  if(id==='skills'){
  await p.locator('button[aria-label="Next skill"]').click({timeout:5000});

@@ -1,9 +1,10 @@
+import StackSignal from "./StackSignal";
 import { skillsFocus } from "./skillsFocus";
 import { skillsTip } from "./skillsTip";
 import { getSoftShadowTex } from "./softShadow";
 import { isLowTier } from "@/utils/heroCapabilities";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { fx } from "./scrollFx";
 import StationGroup from "./StationGroup";
@@ -11,7 +12,7 @@ import SoftPoints from "./SoftPoints";
 import MotionPoints from "./MotionPoints";
 import GravityWell from "./GravityWell";
 import { getRadialGlow } from "./glow";
-import { getCloud } from "./panelFx";
+import CloudBank from "./CloudBank";
 import { TEAL, TEAL_DEEP, TEAL_LIGHT, CYAN, ndcToLocal, SUN_NDC, SUN_D } from "./layout";
 import { TECH_ICONS } from "./techIcons";
 import SkillWorld from "./SkillWorld";
@@ -246,12 +247,20 @@ function Planets() {
     void fontsReady;
     return ITEMS.map(makeWorldMark);
   }, [fontsReady]);
-  useEffect(() => () => textures.forEach((t) => t.dispose()), [textures]);
+  const renderer=useThree(s=>s.gl);
+  useEffect(()=>{
+    const timers=textures.map((tex,i)=>window.setTimeout(()=>renderer.initTexture(tex),1200+i*90));
+    return ()=>{
+      timers.forEach(timer=>window.clearTimeout(timer));
+      textures.forEach(t=>t.dispose());
+    };
+  },[textures,renderer]);
   const coreWorld = useMemo(()=>new THREE.Vector3(),[]);
   const connections = useMemo(()=>new THREE.BufferAttribute(new Float32Array(MOONS.length*6),3),[]);
   const fadeV = useMemo(() => new THREE.Vector3(), []);
   const tbRef = useRef({ v: 0, n: 0 });
   useFrame((state) => {
+    const dt=fx.delta;
     const r = root.current;
     const active = r?.parent?.visible;
     if (!active || progressRef.current > .613 || progressRef.current < .582) {
@@ -315,7 +324,7 @@ function Planets() {
       const persp = Math.pow(Math.min(1.6, Math.max(0.5, -p.z / DIST)), 0.6);
       const sc = Math.max(1e-4, it.size * persp * eS);
       const hTarget = hoverIdx.current === i || skillsFocus.idx === i ? 1 : 0;
-      hov.current[i] += (hTarget - hov.current[i]) * 0.15;
+      hov.current[i] += (hTarget - hov.current[i]) * (1-Math.exp(-dt*9.5));
       g.position.copy(p);
       let tf = 1;
       if (tbs.v > 0) {
@@ -370,6 +379,7 @@ function Planets() {
   };
   return (
     <group ref={root}>
+      <StackSignal positions={P} hovered={hoverIdx}/>
       <lineSegments frustumCulled={false} renderOrder={1}>
         <bufferGeometry><primitive attach="attributes-position" object={connections}/></bufferGeometry>
         <lineBasicMaterial color="#99def2" transparent opacity={.42} depthWrite={false}/>
@@ -450,38 +460,11 @@ const NEB: Array<{ p: [number, number, number]; s: number; c: string; o: number;
   { p: [13, 3.5, -27], s: 18, c: "#0a6e8f", o: 0.18, k: 0, w: 0.011 },
   { p: [4, -6, -36], s: 28, c: "#17607a", o: 0.14, k: 2, w: -0.008 },
 ];
-function Nebula() {
-  const refs = useRef<(THREE.Sprite | null)[]>([]);
-  useFrame(() => {
-    const t = fx.t;
-    for (let i = 0; i < NEB.length; i++) {
-      const s = refs.current[i];
-      if (s && s.parent?.visible) s.material.rotation = t * NEB[i].w + i;
-    }
-  });
-  return (
-    <>
-      {NEB.map((n, i) => (
-        <sprite
-          key={i}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          position={n.p}
-          scale={[n.s, n.s, 1]}
-          renderOrder={0}
-        >
-          <spriteMaterial map={getCloud(n.k)} color={n.c} transparent opacity={n.o} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-        </sprite>
-      ))}
-    </>
-  );
-}
 
 export default function SkillsOrbit() {
   return (
     <StationGroup id="skills">
-      <Nebula />
+      <CloudBank layers={NEB} />
       {/* starfield layers at different depths => parallax */}
       <SoftPoints count={520} box={[26, 12, 12]} center={[2, 0, -13]} size={0.02} sizeVar={0.02} opacity={0.5} seed={51} />
       <SoftPoints count={1100} box={[70, 36, 30]} center={[3, 0, -26]} size={0.03} sizeVar={0.05} opacity={0.75} seed={61} colors={["#d6ecff", "#8fd8ff"]} depthFade={0.004} />

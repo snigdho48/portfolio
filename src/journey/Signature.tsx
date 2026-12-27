@@ -1,3 +1,4 @@
+import { fx } from "./scrollFx";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo, useRef, type RefObject } from "react";
 import { departure, chase, trailEnd } from "./departure";
@@ -6,7 +7,8 @@ import LightTrail from "./LightTrail";
 import Aperture from "./Aperture";
 import * as THREE from "three";
 import { FontLoader } from "three/examples/jsm/loaders/FontLoader.js";
-import typeface from "three/examples/fonts/helvetiker_bold.typeface.json?raw";
+// Six original Helvetiker Bold outlines from Three.js r170, including the font license.
+import typeface from "./signature.typeface.json?raw";
 import { useJourneyProgress } from "./JourneyProgressContext";
 import { smooth } from "./layout";
 import { getRadialGlow } from "./glow";
@@ -131,6 +133,7 @@ export default function Signature({crossing}:{crossing:CareerFlight}) {
   const lens = useRef<THREE.Group>(null);
   const entry = useRef<number | null>(null);
   const hover = useRef(false);
+  const yaw = useRef(0);
   const calm = useMemo(()=>prefersReducedMotion(), []);
   const materials = useMemo(()=>word.letters.map(({x})=>new THREE.ShaderMaterial({
     vertexShader:metalVertex,fragmentShader:metalFragment,
@@ -142,7 +145,8 @@ export default function Signature({crossing}:{crossing:CareerFlight}) {
   const centerY = aspect < 1 ? 1.38 : 1.32;
   const lensX = word.lensX * scale;
   const path = useMemo(()=>departure(size.width,size.height,lensX,centerY),[size.width,size.height,lensX,centerY]);
-  useFrame(({ camera, clock, gl }, dt) => {
+  useFrame(({ camera, gl }) => {
+    const dt=fx.delta;
     const group = root.current;
     if (!group || !lens.current) return;
     if (!gl.domElement.dataset.ready) gl.domElement.dataset.ready = "true";
@@ -152,7 +156,7 @@ export default function Signature({crossing}:{crossing:CareerFlight}) {
     if (p >= .2) return;
     group.position.set(0, centerY, 0);
     group.scale.setScalar(scale);
-    const time = clock.elapsedTime;
+    const time = fx.time;
     const loading = document.documentElement.dataset.loader === "on";
     if (!loading && entry.current === null) entry.current = time;
     const since = entry.current === null ? 0 : time - entry.current;
@@ -160,7 +164,8 @@ export default function Signature({crossing}:{crossing:CareerFlight}) {
     const align = smooth(p / .052);
     const tilt = 1 - align;
     group.rotation.x = -.105 * tilt;
-    group.rotation.y = calm ? 0 : THREE.MathUtils.damp(group.rotation.y, pointerRef.current.x * .045 * tilt, 6, dt) * tilt;
+    yaw.current=THREE.MathUtils.damp(yaw.current,pointerRef.current.x*.058,6,dt);
+    group.rotation.y = calm ? 0 : yaw.current*tilt;
     lens.current.rotation.z = calm ? 0 : time * .22 + align * 1.6;
     group.children.forEach((letter, index)=>{
       const elapsed = THREE.MathUtils.clamp((opening - .068 * index) / 1.18,0,1);
@@ -171,7 +176,11 @@ export default function Signature({crossing}:{crossing:CareerFlight}) {
       if (index < materials.length) {
         const uniforms = materials[index].uniforms;
         uniforms.seconds.value = calm ? 0 : time;
-        uniforms.sweep.value = -5.9 + opening * 6.3;
+        // The first sweep follows the letters. A slower reflection tracks
+        // the orbital sunrise between dives.
+        uniforms.sweep.value = calm ? 9 : opening < 1.99
+          ? -5.9 + opening * 6.3
+          : 7.2 - 14.4 * smooth((Math.max(0,since-2)%16)/9.5);
       }
     });
     if (calm || p <= 0) return;
@@ -188,7 +197,7 @@ export default function Signature({crossing}:{crossing:CareerFlight}) {
     // turn and lets us see the light at our feet and the next bend at once.
     path.curve.getPoint(exit*.75, target);
     const follow = smooth((p-.078)/.025) * (1-smooth((p-.135)/.044));
-    target.x += (pointer.x * .22 - lensX) * tilt;
+    target.x += (yaw.current * 3.8 - lensX) * tilt;
     target.y += (2.1 - centerY + pointer.y*.132) * tilt + 2.55*follow;
     target.z += z*(1-exit);
     camera.position.lerp(target,blend);

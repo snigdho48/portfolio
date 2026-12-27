@@ -2,20 +2,28 @@ import { getSoftShadowTex } from "./softShadow";
 import { isCoarsePointer, isLowTier, prefersReducedMotion } from "@/utils/heroCapabilities";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fx } from "./scrollFx";
-import { useFrame, type ThreeEvent } from "@react-three/fiber";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import { useJourneyProgress } from "./JourneyProgressContext";
-import { panelPose, type PanelPose, type WorkPanelDatum } from "./workPath";
+import { PANEL_FADE_START, panelPose, type PanelPose, type WorkPanelDatum } from "./workPath";
 import { goToWorkIndex } from "./workScroll";
-import { roundedRectGeometry } from "./shapes";
+import { roundedRectGeometry, monitorFrame, monitorLayer } from "./shapes";
 import { getRadialGlow } from "./glow";
 import { getPanelVignette } from "./panelFx";
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { chapters } from "@/data/chapters";
-import { projectStage } from "./projectStage";
+import { projectStage, stageMotion } from "./projectStage";
 import { hwFan, galleryExit } from "./transitions";
-import { stationActive } from "./stationVisibility";
 
+
+// Solid screens are composited last. Write only their safe interiors to
+// the depth buffer before the sky and eleven cloud layers. A zero depth
+// marks covered background for the film pass, never a real camera depth.
+const coverVertex = `
+void main(){
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+  gl_Position.z=-gl_Position.w;
+}`;
+const coverFragment = "void main(){ gl_FragColor=vec4(0.); }";
 
 const CW = 1280;
 const CH = 800;
@@ -170,8 +178,16 @@ function makeShotTexture(img: HTMLImageElement, aspect: number, framed = false):
     // blurred, darkened copy of the capture as a glass backdrop
     const sc = Math.max(W / iw, H / ih) * 1.25;
     ctx.save();
-    ctx.filter = `blur(26px) brightness(${phone ? 0.14 : 0.42}) saturate(1.15)`;
-    ctx.drawImage(img, (W - iw * sc) / 2, (H - ih * sc) / 2, iw * sc, ih * sc);
+    // Diffuse a tiny copy behind the original full-resolution capture.
+    const backing=document.createElement("canvas");
+    backing.width=32;
+    backing.height=Math.round(32*H/W);
+    const small=backing.getContext("2d")!;
+    small.scale(backing.width/W,backing.height/H);
+    small.drawImage(img,(W-iw*sc)/2,(H-ih*sc)/2,iw*sc,ih*sc);
+    ctx.globalAlpha=.42;
+    ctx.imageSmoothingQuality="high";
+    ctx.drawImage(backing,0,0,W,H);
     ctx.restore();
     ctx.fillStyle = "rgba(6,10,13,0.38)";
     ctx.fillRect(0, 0, W, H);
@@ -287,6 +303,9 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
   const lite = isLowTier();
   const altTex = useRef<THREE.Texture[]>([]);
   const altLoading = useRef(false);
+  const nextPreview = useRef(0);
+  const previewRequest=useRef<HTMLImageElement|null>(null);
+  const motion=useMemo(stageMotion,[]);
   const cycleT = useRef(0);
   const cycleIdx = useRef(0);
   const screenShader = useRef<THREE.WebGLProgramParametersWithUniforms | null>(null);
@@ -300,13 +319,14 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
 
   const accent = chapters[data.slug].accent;
   const stageRef = useRef<THREE.Mesh>(null);
+  const occluder = useRef<THREE.Mesh>(null);
   const geoms = useMemo(
     () => ({
-      rim: roundedRectGeometry(w+.105,h+.105,.212),
-      frame: new RoundedBoxGeometry(w+.17,h+.17,.152,3,.076),
+      rim: monitorLayer(w+.105,h+.105,.212),
+      frame: monitorFrame(w,h),
       stage: projectStage(data.slug,accent),
       screen: roundedRectGeometry(w, h, 0.16),
-      back: roundedRectGeometry(w + 0.076, h + 0.076, 0.198),
+      back: monitorLayer(w + 0.076, h + 0.076, 0.198),
     }),
     [w, h, data.slug, accent],
   );
@@ -316,6 +336,14 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
   );
 
   const [map, setMap] = useState<THREE.Texture | null>(null);
+  // Upload one cover at a time before the gallery enters the frustum.
+  // A canvas-to-GPU upload for eight full-size images in one frame stalls the lens dive.
+  const renderer = useThree(s=>s.gl);
+  useEffect(()=>{
+    if(!map)return;
+    const id=window.setTimeout(()=>renderer.initTexture(map),40+index*104);
+    return ()=>window.clearTimeout(id);
+  },[map,renderer,index]);
   const phone = !!map?.userData.phone;
   const phoneRef = useRef(false);
   useEffect(() => {
@@ -344,17 +372,27 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
         coverFit(owned, w / h);
         setMap(owned);
       };
-      im.src = data.coverSrc;
+      const begin=window.setTimeout(()=>{im.src=data.coverSrc},index*90);
+      return ()=>{
+        cancelled=true;
+        window.clearTimeout(begin);
+        im.onload=im.onerror=null;
+        owned?.dispose();
+      };
     }
     return () => {
       cancelled = true;
       owned?.dispose();
     };
-  }, [data.coverSrc, data.coverFramed, data.isPlaceholder, data.title, w, h]);
+  }, [data.coverSrc, data.coverFramed, data.isPlaceholder, data.title, w, h,index]);
 
   useEffect(() => {
     const list = altTex.current;
     return () => {
+      if(previewRequest.current)previewRequest.current.onload=previewRequest.current.onerror=null;
+      previewRequest.current=null;
+      altLoading.current=false;
+      nextPreview.current=0;
       list.forEach((t) => t.dispose());
       list.length = 0;
     };
@@ -369,14 +407,19 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
   const glow = getRadialGlow();
   const vig = getPanelVignette();
 
-  useFrame((_, delta) => {
+  useFrame(() => {
+    const delta=fx.delta;
     const g = group.current;
-    if (!g || !g.parent?.visible) return;
+    if (!g || !g.parent?.visible) {
+      previous.current=null;
+      return;
+    }
     // Hero -> Work: panels arrive ALONG the light path (queued far back on it, sliding forward into place)
     const flying = flyActiveRef.current;
     const fan = flying ? 1 : hwFan(progressRef.current);
     const exit = flying ? 0 : galleryExit(progressRef.current);
-    const offset = index - workIndexRef.current + (1 - fan) * 3.2 - exit;
+    const centre = workIndexRef.current - (1 - fan) * 3.2 + exit;
+    const offset = index - centre;
     const o = panelPose(offset, pose.current);
     const speed = previous.current === null ? 0 : (previous.current - offset) / Math.max(.001,delta);
     previous.current = offset;
@@ -386,31 +429,27 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
     }
     if (!g.visible) g.visible = true;
 
-    // Panels always draw ON TOP of every other Work light/particle/glow (those render at order <= 4): all panel layers
-    // ignore depth and are ordered by renderOrder instead (nearer panel = later), so nothing washes out the images.
-    const base = 100 + (40 + o.z) * 2; // o.z = -depth: nearer panel => larger order
-    for (let j = 0; j < g.children.length; j++) {
-      const c = g.children[j] as THREE.Mesh;
-      c.renderOrder = base + j * 0.1;
-      const mm = c.material as THREE.Material | undefined;
-      if (mm && mm.depthTest) {
-        mm.depthTest = false;
-        mm.needsUpdate = true;
-      }
-    }
-
     const settled = Math.abs(offset) < .12 && Math.abs(speed) < .32;
     const preview = !calm && (hoverRef.current || TOUCH) && settled;
     hoverMix.current = THREE.MathUtils.damp(hoverMix.current, preview ? 1 : 0, 7, delta);
     // Hover: short live preview cycling through the project's other screenshots
     const hot = hoverMix.current > .8;
-    if (hot && data.altSrcs.length && !altLoading.current) {
-      altLoading.current = true;
-      data.altSrcs.forEach((src) => {
-        const im = new Image();
-        im.decoding = "async";
-        im.onload = () => altTex.current.push(makeShotTexture(im, w / h, data.coverFramed));
-        im.src = src;
+    // Decode just one picture ahead of the carousel. Avoid a burst of
+    // canvas copies and mip uploads as the pointer crosses the gallery.
+    if (hot && !altLoading.current && cycleIdx.current===altTex.current.length
+        && nextPreview.current<data.altSrcs.length) {
+      altLoading.current=true;
+      const im=new Image();
+      previewRequest.current=im;
+      im.decoding="async";
+      im.src=data.altSrcs[nextPreview.current++];
+      void im.decode().then(()=>{
+        if(previewRequest.current!==im)return;
+        const preview=makeShotTexture(im,w/h,data.coverFramed);
+        renderer.initTexture(preview);
+        altTex.current.push(preview);
+      },()=>{/* Skip a missing preview. The cover remains available. */}).finally(()=>{
+        if(previewRequest.current===im)altLoading.current=false;
       });
     }
     const scr = mats.current.screen as THREE.MeshBasicMaterial | null;
@@ -433,7 +472,7 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
     }
     // Single-screenshot projects: hover gives a slow zoom + pan "live preview" of the same capture
     const cur = scr?.map;
-    if (cur && !data.altSrcs.length && !phoneRef.current) {
+    if (map && cur && !data.altSrcs.length && !phoneRef.current) {
        
       const base = (cur.userData.panBase ??= { rx: cur.repeat.x, ry: cur.repeat.y, ox: cur.offset.x, oy: cur.offset.y });
       const k = hoverMix.current;
@@ -466,34 +505,60 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
 
     const m = mats.current;
     const fd = o.fade * trMul;
-    const active = flying ? 1 : stationActive(progressRef.current, "work");
     const b = o.bright;
     const fr = o.front;
     const set = (k: string, mul: number) => {
       const mm = m[k];
       if (mm) {
+        mm.visible=mul>0;
         mm.userData.mul = mul;
-        // StationGroup runs before the panels, so apply this frame's fade
-        // immediately, including the first frame after a scroll reversal.
-        if (mm.userData.baseOpacity !== undefined) {
-          mm.opacity = mm.userData.baseOpacity * active * mul;
-        }
       }
     };
     set("glow", fd * (0.4 + 0.4 * fr) * (0.5 + 0.5 * b));
     const nf = phoneRef.current ? 0 : 1; // phone captures: no landscape panel frame
-    const reveal = THREE.MathUtils.smoothstep(fr,.64,.99);
+    const reveal = THREE.MathUtils.smoothstep(fr,.52,.98);
+    motion.lift.value=reveal;
+    motion.inspect.value=hoverMix.current;
+    motion.scan.value=calm?-3:THREE.MathUtils.lerp(-1.6,1.6,px*.5+.5)*hoverMix.current+
+      ((fx.t*.85+index)%5-2.5)*(1-hoverMix.current);
     if(stageRef.current){
       stageRef.current.visible = reveal>.005;
-      stageRef.current.scale.y = reveal;
+      stageRef.current.rotation.x=.22+(1-reveal)*.26;
       stageRef.current.position.y = -h*.5-.11-.37*reveal;
     }
     set("stage", fd*reveal);
-    set("frame",fd*nf);
+    // The unlit rim is the visible edge at a distance. Skip the
+    // subpixel brushed metal bevel once it recedes along the track.
+    const detail=1-THREE.MathUtils.smoothstep(-o.z,19,30);
+    // During an opaque pass the display fully covers the centre of the
+    // brushed metal. Keep the complete backing during fades and fly-ins.
+    const covered=!flying && fd===1 && progressRef.current>=.18 && progressRef.current<=.22;
+    geoms.frame.setDrawRange(0,covered ? geoms.frame.attributes.position.count-6 : Infinity);
+    geoms.rim.setDrawRange(0,covered ? geoms.rim.index!.count-6 : Infinity);
+    const solid=covered && map && cur && !cur.userData.phone;
+    // Depth along the gallery is monotonic. Only the nearest completely
+    // opaque display can mask other panels. The leaving panel, its own
+    // glass and the screen image must still composite in their usual order.
+    const front=Math.ceil(centre-PANEL_FADE_START);
+    const mask=!!solid && index===front;
+    if(occluder.current)occluder.current.visible=mask;
+    const base=100+(40+o.z)*2;
+    let behindScreen=true;
+    for(let j=0;j<g.children.length;j++){
+      const child=g.children[j] as THREE.Mesh;
+      if(child===occluder.current)continue;
+      child.renderOrder=base+j*.1;
+      const material=child.material as THREE.Material;
+      if(material===m.screen)behindScreen=false;
+      material.depthWrite=false;
+      material.depthTest=covered && (index>front || (mask && behindScreen));
+    }
+    geoms.back.setDrawRange(0,solid ? geoms.back.index!.count-6 : Infinity);
+    set("frame",fd*nf*detail);
     set("rim",fd*nf*(.2+.62*fr));
-    set("glass",fd*nf*fr);
+    set("glass",fr<.035?0:fd*nf*fr);
     set("back", fd * nf);
-    set("screen", fd);
+    set("screen", map ? fd : 0);
     set("vig", fd * nf * .25);
     const sm = m.screen as THREE.MeshBasicMaterial | null;
     if (sm) sm.color.setScalar(phoneRef.current ? 0.7 + 0.3 * b : 0.09 + 0.87 * b);
@@ -547,7 +612,7 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
         </sprite>
       )}
       <mesh ref={stageRef} geometry={geoms.stage} position-z={.01} rotation-x={.22} raycast={()=>null}>
-        <meshStandardMaterial ref={reg("stage")} vertexColors metalness={.38} roughness={.35} transparent depthWrite={false}/>
+        <meshStandardMaterial onBeforeCompile={motion.compile} ref={reg("stage")} vertexColors metalness={.38} roughness={.35} transparent depthWrite={false}/>
       </mesh>
       <mesh geometry={geoms.frame} position-z={-.112}>
         <meshStandardMaterial ref={reg("frame")} color="#9ab6c7" metalness={.79} roughness={.22} transparent depthWrite={false}/>
@@ -559,7 +624,7 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
         <meshBasicMaterial ref={reg("back")} color="#111e24" transparent opacity={1} />
       </mesh>
       <mesh geometry={geoms.screen}>
-        <meshBasicMaterial ref={reg("screen")} map={map} color="#ffffff" toneMapped={false} transparent depthWrite={false} alphaTest={phone ? 0.01 : 0} onBeforeCompile={dofCompile} />
+        <meshBasicMaterial ref={reg("screen")} map={map ?? glow} color="#ffffff" toneMapped={false} transparent depthWrite={false} alphaTest={0.01} onBeforeCompile={dofCompile} />
       </mesh>
       <mesh geometry={geoms.screen} position-z={.005}>
         <meshPhysicalMaterial ref={reg("glass")} color="#a3c8e1" metalness={.83} clearcoat={1} clearcoatRoughness={.14}
@@ -568,6 +633,12 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
       {/* inner vignette + top-edge glass highlight (no flat veil) */}
       <mesh geometry={geoms.screen} position={[0, 0, 0.008]}>
         <meshBasicMaterial ref={reg("vig")} map={vig} transparent depthWrite={false} toneMapped={false} fog={false} />
+      </mesh>
+      {/* Stay inside the rounded bezel even at oblique angles. */}
+      <mesh ref={occluder} visible={false} renderOrder={-120} raycast={()=>null}>
+        <planeGeometry args={[w-.14,h-.14]} />
+        <shaderMaterial vertexShader={coverVertex} fragmentShader={coverFragment}
+          colorWrite={false} depthTest depthWrite />
       </mesh>
     </group>
   );

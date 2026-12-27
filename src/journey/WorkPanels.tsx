@@ -1,3 +1,4 @@
+import { follow } from "./motion";
 import { useMemo, useRef } from "react";
 import { projects } from "@/data/portfolio";
 import { chapters } from "@/data/chapters";
@@ -13,7 +14,7 @@ import WorkPanel from "./WorkPanel";
 import StationGroup from "./StationGroup";
 import SoftPoints from "./SoftPoints";
 import { ndcToLocal, smooth } from "./layout";
-import { getCloud } from "./panelFx";
+import CloudBank from "./CloudBank";
 import { WORK_EVENT } from "./workScroll";
 
 // A single strip carries both the bright centre and its feathered glow.
@@ -100,7 +101,7 @@ function ProjectPath() {
   }, [curve, workIndexRef, progressRef]);
   return <>
     <mesh geometry={geometry} renderOrder={-3}>
-      <meshBasicMaterial ref={beam} vertexColors transparent depthWrite={false} side={THREE.DoubleSide}
+      <meshBasicMaterial ref={beam} vertexColors transparent depthWrite={false} side={THREE.DoubleSide} forceSinglePass
         blending={THREE.AdditiveBlending} fog={false} toneMapped={false}/>
     </mesh>
     {!prefersReducedMotion() && <MotionPoints count={10} update={pulse} size={.35} opacity={.85}/>}
@@ -123,64 +124,33 @@ const SMOKE: Array<[number, number, number, number, number]> = [
 ];
 const SMOKE_COL = ["#1d7f96", "#14606e", "#2a6fa0"];
 
-/** Layered, noise-textured fog puffs drifting slowly behind and between the panels. */
-function Smoke() {
-  const refs = useRef<(THREE.Sprite | null)[]>([]);
-  const items = useMemo(
-    () => SMOKE.map(([x, y, d, s, o]) => ({ p: ndcToLocal(x, y, d), s, o })),
-    [],
-  );
-  useFrame(() => {
-    const t = fx.t;
-    refs.current.forEach((sp, i) => {
-      if (!sp) return;
-      const b = items[i].p;
-      sp.position.set(b.x + Math.sin(t * 0.08 + i) * 0.9, b.y + Math.cos(t * 0.07 + i * 2) * 0.4, b.z);
-      (sp.material as THREE.SpriteMaterial).rotation = Math.sin(t * 0.04 + i * 1.7) * 0.7 + i;
-    });
-  });
-  return (
-    <>
-      {items.map((it, i) => (
-        <sprite
-          key={i}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          position={it.p}
-          scale={[it.s, it.s * 0.62, 1]}
-        >
-          <spriteMaterial map={getCloud(i)} color={SMOKE_COL[i % 3]} transparent opacity={it.o} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
-        </sprite>
-      ))}
-    </>
-  );
-}
+const mist=SMOKE.map(([x,y,d,s,o],i)=>({
+  p:ndcToLocal(x,y,d).toArray(),s,o,c:SMOKE_COL[i%3],k:i%3,w:0
+}));
+
 export default function WorkPanels() {
   const panels = useMemo(() => getWorkPanelData(), []);
   const { workTargetRef, workIndexRef, flyActiveRef, progressRef } = useJourneyProgress();
   const speed = useRef(0);
   const last = useRef(-1);
   const calm = useMemo(() => prefersReducedMotion(), []);
-  useFrame((_, dt) => {
+  useFrame(() => {
+    const dt=fx.delta;
     if (flyActiveRef.current) return;
+    if(progressRef.current<.088 || progressRef.current>.31){
+      speed.current=0;
+      workIndexRef.current=progressRef.current<.088?0:panels.length-1;
+      last.current=-1;
+      return;
+    }
     const returning = progressRef.current > .203 && progressRef.current < .4 && !calm && performance.now() >= scrollNav.cutUntil;
     const target = returning ? panels.length-1 : workTargetRef.current;
-    const error = workIndexRef.current - target;
-    if (calm || performance.now() < scrollNav.cutUntil || last.current === -1 || dt > .35 ||
-        (Math.abs(error) < .0001 && Math.abs(speed.current) < .002)) {
+    if (calm || performance.now() < scrollNav.cutUntil || last.current === -1) {
       workIndexRef.current = calm ? Math.round(target) : target;
       speed.current = 0;
     } else {
-      // Exact critical damping. Preserve velocity between frames, but never
-      // coast beyond the destination when the user changes direction.
-      const rate = 19;
-      const decay = Math.exp(-rate * dt);
-      const impulse = (speed.current + rate * error) * dt;
-      const next = (error + impulse) * decay;
-      const crossed = next * error <= 0;
-      speed.current = crossed ? 0 : (speed.current - rate * impulse) * decay;
-      workIndexRef.current = THREE.MathUtils.clamp(target + (crossed ? 0 : next), 0, panels.length-1);
+      const dist=Math.abs(target-workIndexRef.current);
+      workIndexRef.current = THREE.MathUtils.clamp(follow(workIndexRef.current,target,speed,Math.min(dt,1/24),17,4.8+dist*1.35),0,panels.length-1);
     }
     // Keep the case-study link and copy on the *displayed* panel. A small
     // margin prevents flicker when a trackpad rests between two projects.
@@ -190,10 +160,10 @@ export default function WorkPanels() {
       last.current = idx;
       window.dispatchEvent(new CustomEvent(WORK_EVENT, { detail: idx }));
     }
-  }, -1);
+  }, -4);
   return (
     <StationGroup id="work">
-      <Smoke />
+      <CloudBank layers={mist} drifting />
       <ProjectPath />
       <SoftPoints count={700} box={[16, 8, 22]} center={[1.5, 0, -14]} size={0.02} sizeVar={0.02} opacity={0.45} seed={21} />
       <SoftPoints count={9} box={[14, 7, 12]} center={[1, 0, -10]} size={0.5} sizeVar={0.5} opacity={0.14} bokeh seed={5} depthFade={0.005} />

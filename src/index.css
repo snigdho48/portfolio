@@ -1638,30 +1638,6 @@
   width: min(920px,100% - 2.5rem)
 }
 
-.journey-mode .journey-station--hero {
-  opacity: var(--journey-op-hero,1)
-}
-
-.journey-mode .journey-station--work {
-  opacity: var(--journey-op-work,1)
-}
-
-.journey-mode #experience.journey-station {
-  opacity: var(--journey-op-experience,1)
-}
-
-.journey-mode #skills.journey-station {
-  opacity: var(--journey-op-skills,1)
-}
-
-.journey-mode #about.journey-station {
-  opacity: var(--journey-op-about,1)
-}
-
-.journey-mode #contact.journey-station {
-  opacity: var(--journey-op-contact,1)
-}
-
 .journey-mode .journey-station.is-dimmed,.journey-mode .journey-station.is-dimmed .journey-station__inner {
   pointer-events: none;
   visibility: hidden

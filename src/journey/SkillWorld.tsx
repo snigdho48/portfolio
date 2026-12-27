@@ -1,3 +1,4 @@
+import { fx } from "./scrollFx";
 import { useMemo, useRef, type RefCallback } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
@@ -63,10 +64,10 @@ export default function SkillWorld({texture,index,register,core}:{
     mark:{value:texture},mineral:{value:new THREE.Color(palette[index])},
     time:{value:0},seed:{value:index+1},uFade:{value:1},selected:{value:0},star:{value:new THREE.Vector3()}
   }),[index,texture]);
-  useFrame(({clock})=>{
+  useFrame(()=>{
     const m=material.current;
-    if(!m)return;
-    m.uniforms.time.value=calm?0:clock.elapsedTime;
+    if(!m || !m.visible)return;
+    m.uniforms.time.value=calm?0:fx.time;
     m.uniforms.selected.value=skillsFocus.idx===index?1:0;
     m.uniforms.star.value.copy(core);
   });

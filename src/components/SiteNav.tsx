@@ -15,44 +15,35 @@ export default function SiteNav() {
   useEffect(() => {
     if (!onLanding) return;
 
-    const ids = navSections.map((s) => s.id);
-    let raf = 0;
-    let current = "";
-    // Active section = the one crossing the viewport's vertical centre
-    // (robust for the tall pinned Work section and for jump-scrolls).
-    const compute = () => {
-      raf = 0;
-      const mid = window.innerHeight * 0.5;
-      let found = "";
-      for (const id of ids) {
-        const el = document.getElementById(id);
-        if (!el) continue;
-        const r = el.getBoundingClientRect();
-        if (r.top <= mid && r.bottom > mid) {
-          found = id;
-          break;
+    // Observe a one-pixel strip at the viewport centre. This handles
+    // pinned sections and jumps without reading layout on every scroll.
+    let observer: IntersectionObserver | undefined;
+    const sections = navSections.map(s=>s.id);
+    const waitForMount = new MutationObserver(connect);
+    function connect(){
+      const nodes=sections.map(id=>document.getElementById(id));
+      if(nodes.some(el=>!el))return;
+      waitForMount.disconnect();
+      observer?.disconnect();
+      const top=Math.floor(window.innerHeight/2);
+      const bottom=Math.max(0,window.innerHeight-top-1);
+      observer=new IntersectionObserver(entries=>{
+        for(const entry of entries){
+          if(entry.isIntersecting && entry.intersectionRect.height>0)
+            setActive(entry.target.id);
         }
-      }
-      if (found && found !== current) {
-        current = found;
-        setActive(found);
-      }
+      },{threshold:1e-9,rootMargin:`-${top}px 0px -${bottom}px 0px`});
+      nodes.forEach(el=>{ if(el)observer?.observe(el); });
+    }
+    waitForMount.observe(document.body,{childList:true,subtree:true});
+    connect();
+    window.addEventListener("resize",connect);
+    return ()=>{
+      waitForMount.disconnect();
+      observer?.disconnect();
+      window.removeEventListener("resize",connect);
     };
-    const schedule = () => {
-      if (!raf) raf = requestAnimationFrame(compute);
-    };
-    window.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule);
-    // sections mount lazily (journey chunk): re-check for a while
-    const timer = window.setInterval(compute, 400);
-    compute();
-
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
-      if (raf) cancelAnimationFrame(raf);
-    };  }, [onLanding]);
+  }, [onLanding]);
 
   useEffect(() => {
     if (hash && !new URLSearchParams(window.location.search).has("project")) {

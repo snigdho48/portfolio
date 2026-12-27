@@ -19,6 +19,7 @@ function createEarthMotion() {
   return {
     pointer: -1, x: 0, movedAt: 0, turns: 0, speed: 0,
     // Projected silhouette used by StarFlight to hide stars behind the globe.
+    giantX:0, giantY:0, giantRadius:0,
     vanishX: 0, vanishY: 0, groundX: 0, groundY: 0,
     centerX: 0, centerY: -3, radius: 2, sunX: 0, sunY: 0,
   };

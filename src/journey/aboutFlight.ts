@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { clamp01, halfH, smooth, STATION_Z } from "./layout";
 import { stationScale, sunPosition } from "./portrait";
 import { orbitQ, ORBITS, SQ } from "./skillOrbits";
+import { portraitAnchor } from "./screenAnchors";
 import { aboutSpeed } from "./transitions";
 
 /** The Skills orbit unwinds into a flight over Earth and a loop around the portrait. */
@@ -69,29 +70,49 @@ export function aboutFlight(width: number, height: number) {
 
   // The portrait lives in the scrolling HTML grid. Its resting frame can
   // change with text wrapping, resizing and the expanded About details.
-  const frame = { x:0, y:0, scale:1 };
-  function alignPortrait(p: number) {
-    const anchor = document.querySelector<HTMLElement>("#about .portrait-orbit");
+  // Share one measurement with the tiles and the outbound light. Reading
+  // the transformed child again would force style resolution mid-frame.
+  const frame = { x:0, y:0, scale:1, width:0, reveal:0 };
+  let anchor:HTMLElement|null=null;
+  let moving=false;
+  function alignPortrait(p: number,reveal:number) {
+    frame.reveal=reveal;
+    if (!anchor?.isConnected) {
+      anchor=document.querySelector<HTMLElement>("#about .portrait-orbit");
+      // A resize can replace this flight while the old pose is still set.
+      moving=!!anchor?.style.getPropertyValue("--portrait-dock");
+    }
     if (!anchor) return;
     const style = anchor.style;
+    const rect=p>.743 && p<.863 ? portraitAnchor.rect : null;
+    // The shadow needs a transform only during the docking move. A
+    // permanent identity transform repaints it throughout the return trip.
+    const dock = smooth((p-.749)/.04);
+    if(moving && (p<=.743 || dock===1)){
+      style.removeProperty("--portrait-dock");
+      moving=false;
+    }
     if (p<=.743 || p>=.8) {
-      style.removeProperty("--portrait-x");
-      style.removeProperty("--portrait-y");
-      style.removeProperty("--portrait-scale");
+      frame.width=rect?.width ?? 0;
+      if(rect){
+        frame.x=(2*rect.left+rect.width)/width-1;
+        frame.y=1-(2*rect.top+rect.height)/height;
+      }
       return;
     }
-    const rect = anchor.getBoundingClientRect();
-    if (!rect.width) return;
-    const dock = smooth((p-.749)/.04);
+    if (!rect?.width) return;
     const x = rect.left + rect.width*.5 - width*.5;
     const y = rect.top + rect.height*.5 - height*.5;
     const scale = THREE.MathUtils.lerp(ring*height/(rect.width*1.12), 1, dock);
-    style.setProperty("--portrait-x", ((dock-1)*x)+"px");
-    style.setProperty("--portrait-y", ((dock-1)*y)+"px");
-    style.setProperty("--portrait-scale", String(scale));
+    if(dock<1){
+      moving=true;
+      style.setProperty("--portrait-dock",
+        "translate3d("+((dock-1)*x)+"px,"+((dock-1)*y)+"px,0) scale("+scale+")");
+    }
     frame.x = dock*x*2/width;
     frame.y = -dock*y*2/height;
-    frame.scale = scale*rect.width*1.12/(ring*height);
+    frame.width=scale*rect.width;
+    frame.scale = frame.width*1.12/(ring*height);
   }
 
   // Move the projected ring with the photo during the final camera release.
@@ -105,5 +126,7 @@ export function aboutFlight(width: number, height: number) {
     const speed = aboutSpeed(p);
     return THREE.MathUtils.lerp(leave*.88 + .34*speed, (1-join)*.72, smooth((p-.716)/.049));
   }
-  return { curve, travel, steer, alignPortrait, dockPoint, tail };
+  return { curve, travel, steer, alignPortrait, frame, dockPoint, tail };
 }
+
+export type PortraitFrame=ReturnType<typeof aboutFlight>["frame"];

@@ -2,9 +2,8 @@ import { useEffect } from "react";
 import { loaderDone } from "@/utils/loaderGate";
 
 /**
- * Section titles assemble from scattered letters when their station becomes active, and
- * scatter again when it deactivates. Event-driven (MutationObserver on the station's
- * `is-dimmed` class): no per-frame work. Desktop / full-motion only (mounted by DeferredChrome).
+ * Desktop headings follow the station activation clock. About and Contact
+ * additionally wait for their camera-driven reveal before animating.
  */
 const TARGETS: Array<{ station: string; sel: string }> = [
   { station: "skills", sel: "#skills .journey-h2" },
@@ -76,10 +75,30 @@ export default function TitleAssemble() {
         const h = document.querySelector<HTMLElement>(t.sel);
         if (!st || !h) return;
         split(h, 1000 + k * 77);
-        const sync = () => h.classList.toggle("is-asm-in", !st.classList.contains("is-dimmed"));
+        // These sections activate before the camera uncovers their text.
+        // Keep the original stagger clock but avoid animating invisible
+        // text shadows, which otherwise force layout on every scroll tick.
+        const panel=st.querySelector<HTMLElement>(".profile-heading,.journey-contact");
+        let entered:number|null=null;
+        const sync=()=>{
+          const active=!st.classList.contains("is-dimmed");
+          if(!panel){
+            h.classList.toggle("is-asm-in",active);
+            return;
+          }
+          const stamp=document.timeline.currentTime;
+          const now=typeof stamp==="number"?stamp:performance.now();
+          if(!active)entered=null;
+          else entered??=now;
+          const reveal=active && panel.style.opacity!=="0";
+          if(h.classList.contains("is-asm-in")===reveal)return;
+          if(reveal)h.style.setProperty("--elapsed",Math.max(0,now-(entered??now))+"ms");
+          h.classList.toggle("is-asm-in",reveal);
+        };
         sync();
         const mo = new MutationObserver(sync);
         mo.observe(st, { attributes: true, attributeFilter: ["class"] });
+        if(panel)mo.observe(panel,{attributes:true,attributeFilter:["style"]});
         obs.push(mo);
       });
     };

@@ -1,3 +1,4 @@
+import { fx } from "./scrollFx";
 import { useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
@@ -17,10 +18,11 @@ export default function CursorGlow3D() {
   const smooth = useRef(new THREE.Vector2());
 
   useFrame(() => {
+    const dt=fx.delta;
     const sp = ref.current;
     if (!sp) return;
-    smooth.current.x += (pointerRef.current.x - smooth.current.x) * 0.1;
-    smooth.current.y += (pointerRef.current.y - smooth.current.y) * 0.1;
+    smooth.current.x += (pointerRef.current.x - smooth.current.x) * (1-Math.exp(-dt*6.3));
+    smooth.current.y += (pointerRef.current.y - smooth.current.y) * (1-Math.exp(-dt*6.3));
     _ndc.set(smooth.current.x, smooth.current.y, 0.5).unproject(camera);
     _dir.copy(_ndc).sub(camera.position).normalize();
     sp.position.copy(camera.position).addScaledVector(_dir, 9);

@@ -14,6 +14,8 @@ body:has(.journey-mode) .nav-link--cv {border-color:#84f2e078}
 #experience .career-pin {opacity:var(--career-reveal,1)}
 #skills .journey-station__inner {opacity:var(--skills-reveal,1)}
 #skills.in-flight .journey-station__inner, #hero.in-flight, #work.in-flight .work-pin, #experience.in-flight .career-pin {visibility:hidden}
+#hero:not(.is-dimmed) :is(.orbit-name,.signature-caption,.signature-foot) {will-change:opacity}
+#hero:not(.is-dimmed) .signature-caption a {transform:translateZ(0)}
 #hero .orbit-name {
   position:absolute;
   top:21%;
@@ -95,12 +97,16 @@ body:has(.journey-mode) .nav-link--cv {border-color:#84f2e078}
   from {opacity:0;filter:blur(6px);letter-spacing:.15em}
 }
 @media(max-aspect-ratio:1/1) {
-  #hero .orbit-name {top:25%;font-size:clamp(11px,2.1vw,15px);letter-spacing:.41em}
+  #hero:not(.is-dimmed) :is(.orbit-name,.signature-caption,.signature-foot) {will-change:opacity}
+#hero:not(.is-dimmed) .signature-caption a {transform:translateZ(0)}
+#hero .orbit-name {top:25%;font-size:clamp(11px,2.1vw,15px);letter-spacing:.41em}
   #hero .signature-caption {top:50%;gap:3vh}
   #hero .signature-caption p {font-size:clamp(12px,3.55vw,19px);letter-spacing:.03em;gap:.7em}
 }
 @media(max-height:600px) and (min-aspect-ratio:1/1) {
-  #hero .orbit-name {top:21%;font-size:10px}
+  #hero:not(.is-dimmed) :is(.orbit-name,.signature-caption,.signature-foot) {will-change:opacity}
+#hero:not(.is-dimmed) .signature-caption a {transform:translateZ(0)}
+#hero .orbit-name {top:21%;font-size:10px}
   #hero .signature-caption {top:53%;gap:2vh}
   #hero .signature-caption a {padding:.4em 1em;min-height:34px;font-size:13px}
   #hero .signature-foot {bottom:2%}
@@ -126,31 +132,20 @@ body:has(.journey-mode) .nav-link--cv {border-color:#84f2e078}
 .portrait-frame {
   position:absolute;
   inset:0;
-  transform:translate3d(var(--portrait-x,0px),var(--portrait-y,0px),0) scale(var(--portrait-scale,1));
-  opacity:var(--photo-reveal,1);
+  transform:var(--portrait-dock,none);
   border-radius:50%;
   box-shadow:0 0 48px #50dcff40;
 }
-#about .author {width:100%;margin:0;float:none;display:block;border:2px solid #b0faffcc}
-.portrait-frame::before,.portrait-frame::after {
-  content:"";
-  position:absolute;
-  inset:-6%;
-  border:1px solid #9ce7ff4a;
-  border-radius:50%;
-  border-top-color:#89e8ef;
-  border-right-color:#70a9b416;
-  pointer-events:none;
-}
-.portrait-frame::after {inset:-12%;rotate:170deg;border-top-color:#ffd4a7ad}
-@media(prefers-reduced-motion:no-preference){
-  .portrait-frame::before {animation:revolve 16s linear infinite}
-  .portrait-frame::after {animation:revolve 25s linear infinite reverse}
-  @keyframes revolve {to{transform:rotate(1turn)}}
-}
-#about .journey-about > :not(.portrait-orbit) {opacity:var(--about-reveal,1)}
-#about .journey-about > .profile-heading {opacity:var(--heading-reveal,1)}
-#about.in-flight .journey-about > :not(.portrait-orbit,.profile-heading) {visibility:hidden}
+#about .author {opacity:0;width:100%;margin:0;float:none;display:block;border:2px solid #b0faffcc}
+/* Keep the portrait shadow and copy in separate compositor layers while
+   the camera docks. The section remains inert outside its station. */
+/* Keep the docking layers stable through fast reversals. A dimmed
+   station stays transparent and inert, without tearing down its layers. */
+.journey-mode :is(#about,#contact).near-relay.is-dimmed {opacity:0!important}
+.journey-mode :is(#about,#contact).near-relay.is-dimmed,
+.journey-mode :is(#about,#contact).near-relay.is-dimmed .journey-station__inner {visibility:visible}
+#about.near-relay .portrait-frame {will-change:opacity}
+#about.near-relay .journey-about > :not(.portrait-orbit) {will-change:opacity}
 #about.in-flight .journey-about {pointer-events:none}
 #about .profile-heading {min-width:0}
 #about h2 {font:600 clamp(30px,3.55vw,54px)/1.08 var(--font-sans);letter-spacing:-.035em;text-wrap:balance}
@@ -262,14 +257,25 @@ body:has(.journey-mode) .nav-link--cv {border-color:#84f2e078}
   -webkit-backdrop-filter:none;backdrop-filter:none;
   text-shadow:0 1px 8px #030818;
 }
-#contact .journey-contact {opacity:var(--contact-reveal,1)}
-#contact.in-flight .journey-contact {visibility:hidden}
+/* The whole panel fades as one unit. Keep the form's containing block
+   without forcing a second transformed surface while it is off screen. */
+#contact.near-relay .journey-contact {
+  will-change:opacity;
+}
+#contact.near-relay .contact-form {
+  position:relative;
+  z-index:0;
+}
+#contact.in-flight .journey-contact {pointer-events:none}
 #contact .contact-grid {gap:clamp(30px,6vw,96px);align-items:start}
 #contact .journey-eyebrow {color:#86e4da;margin-bottom:.75rem}
 #contact .contact-form {
   padding:clamp(20px,2.4vw,44px);border-radius:20px;border:1px solid #85bbd83d;
+  /* The opacity layer above is a backdrop root. The form sees no scene
+     pixels through it, so only the translucent gradient contributes. */
   background:linear-gradient(140deg,#0a1c30da,#050f20d9);
-  backdrop-filter:blur(12px);
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
 }
 #contact .contact-form .textarea {min-height:112px}
 #contact .contact-form .input {min-height:44px}
@@ -294,9 +300,29 @@ body:has(.journey-mode) .nav-link--cv {border-color:#84f2e078}
 }
 @media(prefers-reduced-motion:no-preference) {
   .career-dialog[open] {animation:window-in .42s cubic-bezier(.23,.82,.28,1)}
-  #contact .contact-form {transform:perspective(1200px) rotateY(calc((1 - var(--contact-reveal,1)) * -11deg))}
-  .journey-mode .is-asm .asm-ch {transform:translateY(13px);filter:blur(4px);transition-delay:calc(var(--i) * 14ms)}
-  .journey-mode .is-asm.is-asm-in .asm-ch {transform:none;filter:none}
+  .journey-mode .is-asm .asm-ch {
+    transform:translateY(13px);
+    filter:none;
+    transition-property:transform,opacity;
+    transition-delay:calc(var(--i) * 14ms - var(--elapsed,0ms));
+  }
+  .journey-mode .is-asm.is-asm-in .asm-ch {transform:none}
+  .journey-mode :is(#about,#contact) .is-asm:not(.is-asm-in) .asm-ch {
+    transition:none;
+  }
+  /* Blur the glyph itself, without allocating a filter surface for every
+     moving letter. The native glyph and its usual shadow return at rest. */
+  @supports (-webkit-text-fill-color: transparent) {
+    @media (forced-colors:none) {
+      .journey-mode .is-asm.is-asm-in .asm-ch {
+        animation:letter-focus .7s ease calc(var(--i) * 14ms - var(--elapsed,0ms)) backwards;
+      }
+      @keyframes letter-focus {
+        from {-webkit-text-fill-color:transparent;text-shadow:0 0 8px currentColor}
+        to   {-webkit-text-fill-color:transparent;text-shadow:0 0 0 currentColor}
+      }
+    }
+  }
   @keyframes window-in {from{opacity:0;translate:0 22px;scale:.95}}
 }
 @media(prefers-reduced-motion:reduce) {

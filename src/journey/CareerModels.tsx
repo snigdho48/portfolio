@@ -1,3 +1,4 @@
+import { fx } from "./scrollFx";
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
@@ -224,21 +225,22 @@ export default function CareerModel({index,point,live}:{
     };
   },[index]);
   const pieces=useRef<THREE.Object3D[]>([]);
-  useFrame(({clock},dt)=>{
+  useFrame(() =>{
+    const dt=fx.delta;
     const g=root.current, assembly=body.current;
     if(!g || !assembly || progressRef.current<.30 || progressRef.current>.50) return;
     const open=smooth((live.zoom[index]-.06)/.9)*(1-live.warp);
     g.visible=open>.002;
     if(!g.visible) return;
     if(!pieces.current.length) assembly.traverse(part=>{if(part.name)pieces.current.push(part)});
-    const t=calm ? 0 : clock.elapsedTime;
+    const t=calm ? 0 : fx.time;
     const tilt=state.current;
     tilt.angle = calm ? tilt.target : THREE.MathUtils.damp(tilt.angle,tilt.target,9,dt);
     tilt.x=THREE.MathUtils.damp(tilt.x,calm ? 0:pointerRef.current.x,5,dt);
     tilt.y=THREE.MathUtils.damp(tilt.y,calm ? 0:pointerRef.current.y,5,dt);
     g.scale.setScalar(smooth(open/.61));
     const rise=smooth((open-.15)/.85);
-    assembly.scale.setScalar(Math.max(.001,rise));
+    assembly.scale.setScalar(Math.max(.001,smooth(open/.82)));
     assembly.position.y=.14 + rise*(1.25 + .042*Math.sin(t*1.28));
     assembly.rotation.set(-.09*tilt.y, tilt.angle+(1-rise)*1.8+.24*tilt.x+.16*Math.sin(t*.62),.027*Math.cos(t*.65));
     for(const part of pieces.current) {
@@ -254,15 +256,20 @@ export default function CareerModel({index,point,live}:{
       if(part.name==="activity")part.position.x=.25+.246*Math.sin(t*3+part.parent!.position.y*4);
       if(part.name==="layer" || part.name==="tray") {
         const i=part.parent!.children.indexOf(part)-1;
-        const progress=smooth((rise-.13*(i+1))/.74);
+        const progress=smooth((open-.06-.115*(i+1))/.71);
+        const latch=Math.sin(progress*Math.PI*2)*Math.pow(progress,3)*(1-progress);
         if(part.name==="layer"){
           const gap=.24+smooth(rise)*(.38+.063*Math.sin(t));
-          part.position.y=i*gap;
-          part.rotation.y=i*(1-progress)*.57;
+          part.position.y=i*(gap-latch*.22);
+          part.position.x=(1-progress)*i*.44;
+          part.position.z=(1-progress)*.43;
+          part.rotation.y=i*(1-progress)*.77;
           for(const child of part.children) if(child.name==="bus")child.scale.y=(gap-.079)/.56;
         } else {
           part.position.y=i*(.421+rise*(.132+.022*Math.cos(t*1.3)));
-          part.position.z=-.1+(1-progress)*.76;
+          part.position.z=-.1+(1-progress)*1.12+.68*latch;
+          part.rotation.x=-(1-progress)*.16;
+          part.position.x=-.19+(1-progress)*.19*i;
         }
       }
     }

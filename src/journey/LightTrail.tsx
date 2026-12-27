@@ -1,3 +1,5 @@
+import { makeWake } from "./signalWake";
+import { fx } from "./scrollFx";
 import * as THREE from "three";
 import { trackSignal } from "@/utils/sfx";
 import { useEffect, useMemo, useRef } from "react";
@@ -74,9 +76,16 @@ export default function LightTrail({path,crossing}:{path:Departure;crossing:Care
   const flare = useRef<THREE.ShaderMaterial>(null);
   const relay = useMemo(()=>new THREE.Vector3(),[]);
   const {strip, vertices, points, uniforms, upload} = useMemo(()=>makeTrail(),[]);
+  const wake=useMemo(()=>makeWake(N+1),[]);
+  useEffect(()=>()=>{wake.geometry.dispose();wake.material.dispose()},[wake]);
   const audio = useRef({p:0,active:false});
-  useEffect(()=>()=>trackSignal(0,0),[]);
-  useFrame(({camera,size},dt)=>{
+  useEffect(()=>{
+    const silence=()=>trackSignal(0,0);
+    document.addEventListener("visibilitychange",silence);
+    return ()=>{document.removeEventListener("visibilitychange",silence);silence()};
+  },[]);
+  useFrame(({camera,size})=>{
+    const dt=fx.cameraDelta;
     const g = group.current;
     if(!g || !beam.current || !flare.current) return;
     const p = progressRef.current;
@@ -100,6 +109,10 @@ export default function LightTrail({path,crossing}:{path:Departure;crossing:Care
     const light = flare.current.uniforms;
     const line = beam.current.uniforms;
     const focus = light.head.value;
+    // When the three GPU slots are occupied, only the head contributes
+    // to persistent state (audio and the vanishing point). Each rendered
+    // tick reconstructs the entire ribbon from the current camera pose.
+    const firstSample = fx.skipped ? N : 0;
     const tilt = Math.min(1,aspect);
     const flight = contact ? contactSpeed(p) : about ? aboutSpeed(p) : skills ? skillsSpeed(p) : career ? careerSpeed(p) : smooth((p-.055)/.029);
     if (downlink) {
@@ -109,7 +122,7 @@ export default function LightTrail({path,crossing}:{path:Departure;crossing:Care
       const start = smooth((p-.967)/.028);
       // Leave the dish above the array and clear the longer wing in portrait.
       const arc = aspect < .95 ? -.64 : .395;
-      for(let i=0;i<=N;i++){
+      for(let i=firstSample;i<=N;i++){
         const u=start+(t-start)*i/N;
         const bend=Math.sin(Math.PI*u);
         const x=THREE.MathUtils.lerp(relay.x,sun.groundX,u)+arc*bend;
@@ -118,7 +131,7 @@ export default function LightTrail({path,crossing}:{path:Departure;crossing:Care
       }
       focus.set(points[N].x,points[N].y);
     } else if (career || skills || about || contact) {
-      if (contact) crossing.contact.prepare(p);
+      if (contact) crossing.contact.prepare(p,crossing.about.frame);
       const leg = contact ? crossing.contact : about ? crossing.about : null;
       const curve = leg ? leg.curve : skills ? crossing.skills.curve : crossing.curve;
       const t = leg ? leg.travel(p) : skills ? crossing.skills.travel(p) : careerTransit(p);
@@ -134,10 +147,10 @@ export default function LightTrail({path,crossing}:{path:Departure;crossing:Care
       // Project the world-space samples along the selected flight, including
       // the vertical camera offset used to leave space on mobile.
       let headDepth = 0;
-      for(let i=N; i>=0; i--) {
+      for(let i=N; i>=firstSample; i--) {
         const u = i/N;
         const sample = start+(t-start)*u;
-        const v = curve.getPointAt(sample,points[i]);
+        const v = contact ? crossing.contact.sampleTrail(sample,points[i]) : curve.getPointAt(sample,points[i]);
         if (contact) crossing.contact.receive(v,sample);
         v.applyMatrix4(camera.matrixWorldInverse);
         const depth = Math.max(.15,-v.z);
@@ -176,7 +189,7 @@ export default function LightTrail({path,crossing}:{path:Departure;crossing:Care
       const fan = hwFan(p);
       const first = Math.min(head,exit*.75);
       const m = camera.projectionMatrix.elements;
-      for (let i=0; i<=N; i++) {
+      for (let i=firstSample; i<=N; i++) {
         const point = points[i];
         const u = i/N;
         const t = u*launch;
@@ -203,23 +216,26 @@ export default function LightTrail({path,crossing}:{path:Departure;crossing:Care
       // Preserve separation between near and far stretches even when
       // foreshortening would fold them over one another on a tight turn.
       const sweep = smooth((p-.051)/.034)*(1-smooth((p-.133)/.022));
-      for(let i=0; i<N; i++) {
+      for(let i=firstSample; i<N; i++) {
         points[i].setY(THREE.MathUtils.lerp(points[i].y,focus.y-1.88*(1-i/N),.73*sweep));
       }
       const guide = smooth((p-.032)/.055)*(1-smooth((p-.132)/.04));
       sun.vanishX = focus.x * aspect * guide * .42;
       sun.vanishY = focus.y * guide * .42;
     }
+    if(speed>0 || audio.current.active) trackSignal(focus.x, speed*7);
+    audio.current.active=speed>0;
+    if(fx.skipped)return;
+    const ribbonScale = tilt**.3;
     for(let i=0; i<=N; i++){
       const a=points[Math.max(0,i-1)], b=points[Math.min(i+1,N)], v=points[i];
+      wake.track.setXYZ(i,v.x,v.y,v.z);
       const dx = (b.x-a.x)*aspect, dy=b.y-a.y;
-      const width = (.041+.092*flight/(1+v.z*.23)) * tilt**.3;
-      const k = width / Math.max(.000001, Math.hypot(dx,dy));
+      const width = (.041+.092*flight/(1+v.z*.23)) * ribbonScale;
+      const k = width / Math.sqrt(Math.max(1e-12,dx*dx+dy*dy));
       vertices.setXYZ(i*2,v.x-dy*k/aspect,v.y+dx*k,0);
       vertices.setXYZ(i*2+1,v.x+dy*k/aspect,v.y-dx*k,0);
     }
-    if(speed>0 || audio.current.active) trackSignal(focus.x, speed*7);
-    audio.current.active=speed>0;
     upload();
     light.career.value = line.career.value = contact ? 1 : about ? smooth((p-.655)/.08) : skills ? 1-smooth((p-.47)/.085) : career ? 1 : 0;
     light.fade.value = line.fade.value = contact
@@ -241,8 +257,11 @@ export default function LightTrail({path,crossing}:{path:Departure;crossing:Care
       light.warmth.value=line.warmth.value=smooth((p-.971)/.016);
       light.fade.value=line.fade.value=1-smooth((p-.987)/.008);
     }
+    line.phase.value+=fx.time*1.65;
+    wake.update(fx.time+12*p,line.warmth.value,line.fade.value*(.31+.69*fx.travel));
   });
-  return <group ref={group} visible={false}>
+  return <group name="trail" ref={group} visible={false}>
+    <mesh geometry={wake.geometry} material={wake.material} frustumCulled={false} renderOrder={4.5} raycast={()=>null}/>
     <mesh geometry={strip} renderOrder={5} frustumCulled={false}>
       <shaderMaterial ref={beam} transparent depthTest={false} depthWrite={false} blending={THREE.AdditiveBlending}
         side={THREE.DoubleSide} forceSinglePass uniforms={uniforms} fragmentShader={ribbon}

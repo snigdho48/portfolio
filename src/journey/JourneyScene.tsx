@@ -1,27 +1,42 @@
 import Optics from "./Optics";
 import { careerFlight } from "./careerFlight";
-import { Suspense, useEffect, useMemo } from "react";
-import { useThree } from "@react-three/fiber";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
 import { makeEnvTexture } from "./env";
+import { warmJourney } from "./warmJourney";
 
 /** Procedural reflection environment for the glass / metal materials. */
-function Env() {
+function Env({direct}:{direct:boolean}) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
+  const camera = useThree(s=>s.camera);
+  const warm=useRef<ReturnType<typeof warmJourney>|null>(null);
+  useFrame(()=>warm.current?.draw(),-7);
   useEffect(() => {
-    const tex = makeEnvTexture(gl);
-    // eslint-disable-next-line react-hooks/immutability -- three.js objects are mutated per frame by design
-    scene.environment = tex;
-    scene.environmentIntensity = 1;
+    // Strict Mode can dispose the first mount before its programs finish
+    // linking. Only queue GPU work for the mount that survives this commit.
+    let active = true;
+    let texture: ReturnType<typeof makeEnvTexture> | undefined;
+    queueMicrotask(() => {
+      if (!active) return;
+      texture = makeEnvTexture(gl);
+      scene.environment = texture;
+      scene.environmentIntensity = 1;
+      warm.current=warmJourney(gl,scene,camera,direct);
+    });
     return () => {
-      scene.environment = null;
-      tex.dispose();
+      active = false;
+      warm.current?.dispose();
+      warm.current=null;
+      if (scene.environment === texture) scene.environment = null;
+      texture?.dispose();
     };
-  }, [gl, scene]);
+  }, [gl, scene, camera, direct]);
   return null;
 }
-import { useState } from "react";
-import { EffectComposer, Bloom, FXAA } from "@react-three/postprocessing";
+
+
+import SignalGate from "./SignalGate";
 import Signature from "./Signature";
 import CameraRig from "./CameraRig";
 import OrbitSky from "./OrbitSky";
@@ -30,6 +45,7 @@ import CursorGlow3D from "./CursorGlow3D";
 import WorkPanels from "./WorkPanels";
 import ExperienceTimeline from "./ExperienceTimeline";
 import SkillsOrbit from "./SkillsOrbit";
+import SignalPortrait from "./SignalPortrait";
 import AboutCalm from "./AboutCalm";
 import ContactPortal from "./ContactPortal";
 import { isLowTier } from "@/utils/heroCapabilities";
@@ -49,7 +65,7 @@ export default function JourneyScene() {
       <color attach="background" args={["#0a0c0f"]} />
       <fog attach="fog" args={["#080b0e", 12, 52]} />
 
-      <Env />
+      <Env direct={low} />
       <directionalLight position={[6,9,4]} color="#fff1d8" intensity={2.1}/>
       <directionalLight position={[-7,2,-5]} color="#88c6ff" intensity={2.7}/>
       <hemisphereLight args={["#c1e5ff","#192333",.34]}/>
@@ -62,18 +78,12 @@ export default function JourneyScene() {
       <StarFlight />
       <WorkPanels />
       <ExperienceTimeline />
+      <SignalGate path={crossing.skills} />
       <SkillsOrbit />
       <AboutCalm />
+      <SignalPortrait frame={crossing.about.frame} />
 
-      {!low && (
-        <Suspense fallback={null}>
-          <EffectComposer multisampling={0}>
-            <Optics/>
-            <FXAA/>
-            <Bloom intensity={0.41} luminanceThreshold={0.62} luminanceSmoothing={0.35} mipmapBlur />
-          </EffectComposer>
-        </Suspense>
-      )}
+      {!low && <Optics/>}
     </>
   );
 }

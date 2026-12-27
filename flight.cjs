@@ -2,7 +2,7 @@ const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
 const fs=require('node:fs');
 (async()=>{
- const b=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+ const b=await (await import('./browser.mjs')).launch();
  try {
   fs.mkdirSync('review',{recursive:true});
   for(const width of process.argv.slice(2).map(Number)){
@@ -14,7 +14,7 @@ const fs=require('node:fs');
    const skills = !!process.env.SKILLS;
    const about = !!process.env.ABOUT;
    const contact = !!process.env.CONTACT;
-   await page.goto('http://127.0.0.1:5186/'+(contact?'#about':about?'#skills':skills?'#exp:2':career?'?project=eddy#work':''));
+   await page.goto('http://127.0.0.1:5195/'+(contact?'#about':about?'#skills':skills?'#exp:2':career?'?project=eddy#work':''));
    await page.waitForSelector('canvas[data-ready]');
    await page.waitForFunction(()=>!document.documentElement.dataset.loader);
    await page.waitForTimeout(2100);

@@ -1,14 +1,14 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 (async()=>{
-  const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+  const browser=await (await import('./browser.mjs')).launch();
   try{
     for(const width of [1152,375]){
       const errors=[];
       const page=await browser.newPage({viewport:{width,height:width<800?812:720},hasTouch:width<800});
       page.on('pageerror',e=>errors.push(e.message));
       page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,260))});
-      await page.goto('http://127.0.0.1:5186/');
+      await page.goto('http://127.0.0.1:5195/');
       await page.waitForSelector('canvas[data-ready]');
       await page.waitForFunction(()=>!document.documentElement.dataset.loader);
       const nav=async(name,id)=>{
@@ -16,6 +16,7 @@ const assert=require('node:assert/strict');
         await page.getByRole('link',{name:name==='home'?'Snigdho home':name,exact:true}).click({timeout:4000});
         await page.waitForFunction(id=>Math.abs(scrollY-window.__snapPoints().find(x=>x.id===id).y)<3,id,{timeout:5000});
         await page.waitForFunction(()=>document.querySelector('.chapter-shutter i').getBoundingClientRect().bottom<=0);
+        if(name!=="home") await page.waitForFunction(id=>document.querySelector(".site-nav [aria-current=true]")?.hash==="#"+id,id.split(":")[0].replace("exp","experience"),{timeout:2500});
         console.log(width,name,await page.evaluate(()=>[scrollY,location.hash,document.body.scrollWidth]));
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       };

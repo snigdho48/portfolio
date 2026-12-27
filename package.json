@@ -1,7 +1,7 @@
 {
-  "name": "snigdho-v6",
+  "name": "snigdho-v6-5",
   "private": true,
-  "version": "6.0.0",
+  "version": "6.5.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -17,21 +17,22 @@
     "cmdk": "^1.1.1",
     "gsap": "^3.14.2",
     "lenis": "^1.3.27",
-    "postprocessing": "^6.39.5",
+    "postprocessing": "6.39.6",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-helmet-async": "^2.0.5",
     "react-icons": "^5.5.0",
     "react-router-dom": "^7.18.4",
-    "three": "0.170.0"
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
+    "@gpu-tex-enc/basis": "1.16.4",
     "@tailwindcss/vite": "^4.1.18",
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
-    "@types/three": "^0",
+    "@types/three": "0.187.0",
     "@vitejs/plugin-react": "^5.1.1",
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",

@@ -16,7 +16,7 @@ function Sky({index,accent}:{index:number;accent:string}){
   },[setPointer]);
   return <>
     <OrbitSky project={project}/>
-    <StarFlight/>
+    <StarFlight project/>
   </>;
 }
 

@@ -1,6 +1,7 @@
+import { cameraPressure, displayInterval, flightInterval, trackCamera } from "./motion";
 import { scrollNav } from "./scrollNav";
 import { skillsFocus } from "./skillsFocus";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { fx, expCam } from "./scrollFx";
@@ -24,6 +25,20 @@ const easeIO = (x: number) => {
   return t * t * (3 - 2 * t);
 };
 
+// The panel structure stays fixed while the camera crosses this chapter.
+// Resolve it again after navigation or a remount, never on each opacity step.
+function aboutLayers() {
+  const panel = document.querySelector<HTMLElement>("#about .journey-about");
+  if (!panel) return null;
+  return {
+    panel,
+    photo: panel.querySelector<HTMLElement>(".portrait-frame"),
+    heading: panel.querySelector<HTMLElement>(".profile-heading"),
+    body: panel.querySelectorAll<HTMLElement>(":scope > :not(.portrait-orbit,.profile-heading)"),
+    photoOpacity: "", headingOpacity: "", bodyOpacity: "", hidden: null as boolean | null,
+  };
+}
+
 /**
  * Glides the camera between station poses (dwell + smoothstep), or flies
  * toward a panel on click. All easing is time-based so it converges the same
@@ -31,6 +46,10 @@ const easeIO = (x: number) => {
  */
 export default function CameraRig({crossing}:{crossing:CareerFlight}) {
   const momentum = useRef(0);
+  const pointer = useRef(new THREE.Vector2());
+  const flyTime = useRef(0);
+  const flyStart = useRef(new THREE.Vector3());
+  const flyLook = useRef(new THREE.Vector3());
   const {
     progressRef,
     expIndexRef,
@@ -50,16 +69,70 @@ export default function CameraRig({crossing}:{crossing:CareerFlight}) {
   const caption = useRef(-1);
   const careerCaption = useRef(-1);
   const contactCaption = useRef(-1);
+  const contactPanel = useRef<HTMLElement | null>(null);
+  const aboutPanel = useRef<ReturnType<typeof aboutLayers>>(null);
   const aboutCue = useRef(-1);
   const portraitPath = useRef(crossing.about);
   const skillsCaption = useRef(-1);
   const homeVisible = useRef(true);
   const reduced = useRef(prefersReducedMotion());
+  const lastPaint=useRef<number | null>(null);
+  const lastInput=useRef<number | null>(null);
+  const stalled=useRef(false);
+  const pressure=useRef(0);
+  const recovery=useRef(0);
 
-  useFrame(({ camera, clock, size }, rawDelta) => {
-    const delta = Math.min(rawDelta, 0.25);
-    fx.update(delta);
+  useEffect(() => {
+    const reset = () => {
+      stalled.current = false;
+      pressure.current = 0;
+      recovery.current = 0;
+      lastPaint.current = null;
+      fx.skipped = false;
+    };
+    document.addEventListener("visibilitychange", reset);
+    return () => document.removeEventListener("visibilitychange", reset);
+  }, []);
 
+  // Resolve this display tick before station placement (-5) and
+  // gallery / career poses (-4). Camera composition follows at -3.
+  useFrame((_, rawDelta) => {
+    const stamp=document.timeline.currentTime;
+    const prev=lastPaint.current;
+    lastPaint.current=typeof stamp==="number"?stamp:null;
+    const elapsed=prev!==null && typeof stamp==="number" ? (stamp-prev)*.001 : rawDelta;
+    const dt=displayInterval(elapsed,stalled);
+    fx.update(dt);
+    const target = targetProgressRef.current;
+    const from=lastInput.current??target;
+    lastInput.current=target;
+    if(flyActiveRef.current && flyTargetRef.current){
+      recovery.current=0;
+      return;
+    }
+    const cutting = performance.now() < scrollNav.cutUntil;
+    const relay = Math.min(from,target,progressRef.current)>=.8 && !cutting && !reduced.current;
+    // Only travel and its matching optics recover lost time. Ambient
+    // animation stays on the original display clock.
+    const moving=from!==target || progressRef.current!==target;
+    const delta=Math.min(.125,flightInterval(elapsed,dt,relay && moving && prev!==null,recovery));
+    fx.cameraDelta=delta;
+    pressure.current=relay ? cameraPressure(pressure.current,delta,fx.skipped) : 0;
+    fx.skipped=false;
+    if (cutting || reduced.current) momentum.current = 0;
+    if (cutting) progressRef.current = target;
+    else if (reduced.current) progressRef.current = Math.round(target * 5) / 5;
+    else progressRef.current=trackCamera(progressRef.current,from,target,momentum,delta,pressure.current);
+
+    const scrollRate=Math.abs(progressRef.current-fx.last)/Math.max(.001,delta);
+    fx.travel=cutting || reduced.current ? 0 : THREE.MathUtils.damp(fx.travel,Math.min(1,scrollRate*8.5),scrollRate>.02?18:10,delta);
+    fx.last=progressRef.current;
+  },-6);
+
+  useFrame(({camera,size})=>{
+    const delta=fx.delta;
+    const target=targetProgressRef.current;
+    const cutting=performance.now()<scrollNav.cutUntil;
     if (!initialized.current) {
       cameraAt(progressRef.current, pos.current, look.current);
       camera.position.copy(pos.current);
@@ -69,9 +142,14 @@ export default function CameraRig({crossing}:{crossing:CareerFlight}) {
 
     const fly = flyTargetRef.current;
     if (flyActiveRef.current && fly) {
-      const k = 1 - Math.exp(-delta * 3.2);
-      pos.current.lerp(fly.position, k);
-      look.current.lerp(fly.lookAt, k);
+      if(flyTime.current===0){
+        flyStart.current.copy(pos.current);
+        flyLook.current.copy(look.current);
+      }
+      flyTime.current+=Math.min(.075,delta);
+      const k = reduced.current ? 1 : easeIO(flyTime.current/.94);
+      pos.current.lerpVectors(flyStart.current,fly.position,k);
+      look.current.lerpVectors(flyLook.current,fly.lookAt,k);
       camera.position.copy(pos.current);
       camera.lookAt(look.current);
       if (
@@ -87,54 +165,72 @@ export default function CameraRig({crossing}:{crossing:CareerFlight}) {
       return;
     }
 
-    const target = targetProgressRef.current;
-    const cutting = performance.now() < scrollNav.cutUntil;
-    if (cutting || reduced.current) momentum.current = 0;
-    if (cutting) progressRef.current = target;
-    else if (reduced.current) progressRef.current = Math.round(target * 5) / 5;
-    else {
-      // Limit the speed of a large wheel flick along each light path.
-      const step = (target-progressRef.current)*(1-Math.exp(-delta*6.4));
-      const flight = Math.max(target,progressRef.current) <= .205;
-      const toCareer = Math.min(target,progressRef.current)>=.199 && Math.max(target,progressRef.current)<=.401;
-      const toSkills = Math.min(target,progressRef.current)>=.399 && Math.max(target,progressRef.current)<=.601;
-      const toAbout = Math.min(target,progressRef.current)>=.599 && Math.max(target,progressRef.current)<=.801;
-      const toContact = Math.min(target,progressRef.current)>=.799;
-      // Ease into the speed limit after a flick. Small movements still track directly.
-      const dt = Math.min(delta,.075);
-      const inFlight = flight || toCareer || toSkills || toAbout || toContact;
-      const limit = inFlight ? Math.min(.124, momentum.current + dt*.86) * dt : 1;
-      const travel = THREE.MathUtils.clamp(step,-limit,limit);
-      momentum.current = Math.min(.124,Math.abs(travel)/Math.max(.001,dt));
-      progressRef.current += travel;
-    }
-    if (Math.abs(target - progressRef.current) < 0.0004) progressRef.current = target;
-
+    flyTime.current=0;
     cameraAt(progressRef.current, desired.current, desiredLook.current);
-    desired.current.x += pointerRef.current.x * PARALLAX;
-    desired.current.y += pointerRef.current.y * PARALLAX * 0.6;
+    pointer.current.x=THREE.MathUtils.damp(pointer.current.x,pointerRef.current.x,6.8,delta);
+    pointer.current.y=THREE.MathUtils.damp(pointer.current.y,pointerRef.current.y,6.8,delta);
+    desired.current.x += pointer.current.x * PARALLAX;
+    desired.current.y += pointer.current.y * PARALLAX * .6;
     const pNow = progressRef.current;
     const reveal = easeIO((pNow-.162)/.035)*(1-easeIO((pNow-.2)/.022));
     const role = reduced.current ? 1 : easeIO((pNow-.37)/.03)*easeIO((expIndexRef.current-.075)/.064)*(1-easeIO((pNow-.4)/.029));
     const skills = reduced.current ? 1 : easeIO((pNow-.563)/.035)*(1-easeIO((pNow-.6)/.033));
     const contact = reduced.current ? 1 : easeIO((pNow-.978)/.022);
-    if (contactCaption.current !== contact) {
-      const el = document.getElementById("contact");
-      el?.style.setProperty("--contact-reveal",contact.toFixed(4));
-      el?.classList.toggle("in-flight",contact<.05);
+    const cue = reduced.current ? .8 : THREE.MathUtils.clamp(pNow,.743,.847);
+    const changed = cue!==aboutCue.current || portraitPath.current!==crossing.about;
+    const ring=easeIO((cue-.743)/.024)*(1-easeIO((cue-.817)/.03));
+    if((pNow>.743 && pNow<.863) || changed)
+      crossing.about.alignPortrait(pNow,ring);
+    // A full GPU queue leaves the last 3D image on screen. Keep the
+    // paired reveals with that image until the next admitted pose.
+    // Integrate travel and alignment every tick, including skipped ones.
+    const present=!fx.skipped || cutting || reduced.current;
+    if (!contactPanel.current?.isConnected) {
+      contactPanel.current=document.querySelector<HTMLElement>("#contact .journey-contact");
+      contactCaption.current=-1;
+    }
+    if (present && contactCaption.current !== contact) {
+      const panel=contactPanel.current;
+      // The opacity belongs to the composited panel. An inherited variable
+      // here would restyle the whole form and every heading glyph per frame.
+      if(panel)panel.style.opacity=contact.toFixed(4);
+      if((contactCaption.current<.05)!==(contact<.05) || contactCaption.current<0){
+        panel?.closest("#contact")?.classList.toggle("in-flight",contact<.05);
+        panel?.toggleAttribute("inert",contact<.05);
+      }
       contactCaption.current = contact;
     }
-    const cue = reduced.current ? .8 : THREE.MathUtils.clamp(pNow,.743,.847);
-    if (cue !== aboutCue.current || portraitPath.current !== crossing.about) {
-      const about = document.getElementById("about");
+    if (!aboutPanel.current?.panel.isConnected) {
+      aboutPanel.current=aboutLayers();
+      aboutCue.current=-1;
+    }
+    const layers=aboutPanel.current;
+    if (present && layers && (changed || aboutCue.current<0)) {
       const depart = 1-easeIO((cue-.801)/.031);
       const copy = easeIO((cue-.782)/.018)*depart;
       portraitPath.current = crossing.about;
-      crossing.about.alignPortrait(cue);
-      about?.style.setProperty("--heading-reveal",(easeIO((cue-.777)/.021)*depart).toFixed(4));
-      about?.style.setProperty("--photo-reveal",(easeIO((cue-.743)/.024)*(1-easeIO((cue-.817)/.03))).toFixed(4));
-      about?.style.setProperty("--about-reveal",copy.toFixed(4));
-      about?.classList.toggle("in-flight",copy<.05);
+      const photo=ring.toFixed(4);
+      const heading=(easeIO((cue-.777)/.021)*depart).toFixed(4);
+      const body=copy<.05 ? "0" : copy.toFixed(4);
+      if(layers.photo && photo!==layers.photoOpacity){
+        layers.photo.style.opacity=photo;
+        layers.photoOpacity=photo;
+      }
+      if(layers.heading && heading!==layers.headingOpacity){
+        layers.heading.style.opacity=heading;
+        layers.headingOpacity=heading;
+      }
+      if(body!==layers.bodyOpacity){
+        for(const child of layers.body)child.style.opacity=body;
+        layers.bodyOpacity=body;
+      }
+      // Keep the layers painted while transparent. Hidden controls must
+      // still stay out of keyboard navigation until their copy appears.
+      if(layers.hidden!==(copy<.05)){
+        layers.hidden=copy<.05;
+        layers.panel.closest("#about")?.classList.toggle("in-flight",layers.hidden);
+        layers.panel.toggleAttribute("inert",layers.hidden);
+      }
       aboutCue.current = cue;
     }
     if (skillsCaption.current !== skills) {
@@ -170,7 +266,7 @@ export default function CameraRig({crossing}:{crossing:CareerFlight}) {
     }
     // Signature steers the lens passage. This rig supplies the base pose.
     const hwB = hwBell(pNow);
-    const ct = clock.elapsedTime;
+    const ct = reduced.current ? 0 : fx.time;
     desired.current.x += Math.sin(ct * 0.31) * 0.09;
     desired.current.y += Math.cos(ct * 0.23) * 0.05;
     // Skills: slow camera drift so the planets and the backdrop shift against each other
@@ -195,7 +291,7 @@ export default function CameraRig({crossing}:{crossing:CareerFlight}) {
     if (!reduced.current && pNow>.6 && pNow<.8) crossing.about.steer(pNow,desired.current,desiredLook.current);
     if (!reduced.current && pNow>.8 && pNow<1) crossing.contact.steer(pNow,desired.current,desiredLook.current);
     const guided = (pNow > .14 && pNow < .4) || (pNow > .401 && pNow < .596) || (pNow > .608 && pNow < .8) || (pNow > .82 && pNow < .999);
-    const k = cutting || reduced.current || guided ? 1 : 1 - Math.exp(-delta * 8.5);
+    const k = cutting || reduced.current ? 1 : 1 - Math.exp(-fx.cameraDelta * (guided ? 48 : 12));
     pos.current.lerp(desired.current, k);
     look.current.lerp(desiredLook.current, k);
     camera.position.copy(pos.current);
@@ -224,7 +320,7 @@ export default function CameraRig({crossing}:{crossing:CareerFlight}) {
     // phone portrait: lift the Experience scene into the free area above the bottom text card
     const lift = size.width<=size.height ? 1 : portraitAmount(size.width/size.height);
     const vo = lift * w2 * easeIO((pNow-.341)/.057) * (size.height<745 ? .18 : .20) * size.height;
-    if (Math.abs(vo - viewOff.current) > 0.5) {
+    if (Math.abs(vo - viewOff.current) > .01) {
       viewOff.current = vo;
       if (vo > 0.5) pc.setViewOffset(size.width, size.height, 0, vo, size.width, size.height);
       else pc.clearViewOffset();

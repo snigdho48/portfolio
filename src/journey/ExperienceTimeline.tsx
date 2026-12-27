@@ -1,3 +1,4 @@
+import { follow } from "./motion";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import CareerModel from "./CareerModels";
 import { prefersReducedMotion } from "@/utils/heroCapabilities";
@@ -81,15 +82,25 @@ function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject
     }),
     [],
   );
-  useFrame(({ size }, dtRaw) => {
-    const dt = Math.min(dtRaw, 0.1);
+  const velocity = useRef(0);
+  useFrame(({ size }) => {
+    if(progressRef.current<.27 || progressRef.current>.51){
+      expCam.on=0;
+      cam.current.init=false;
+      velocity.current=0;
+      expIndexRef.current=progressRef.current<.27?0:1;
+      return;
+    }
+    const dt=fx.delta;
     const pa = size.width<=size.height ? 1 : portraitAmount(size.width / size.height);
     const cutting = performance.now() < scrollNav.cutUntil;
     // A large wheel flick can cross the entire gap before the camera
     // reaches the ribbon. Start the first model only as the light arrives.
     const arrival = calm || cutting ? 1 : THREE.MathUtils.smoothstep(progressRef.current,.382,.4);
     const target = expTargetRef.current * arrival;
-    expIndexRef.current = cutting ? target : calm ? EXP_PLATEAU[expIndexAt(target)] : THREE.MathUtils.damp(expIndexRef.current,target,11,dt);
+    if(cutting || calm) velocity.current=0;
+    expIndexRef.current = cutting ? target : calm ? EXP_PLATEAU[expIndexAt(target)] :
+      THREE.MathUtils.clamp(follow(expIndexRef.current,target,velocity,dt,18,.75),0,1);
     const q = expIndexRef.current;
     const role = expIndexAt(q);
     if (role !== previousRole.current) {
@@ -110,10 +121,10 @@ function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject
     live.travel = expTravel(q);
     const v = dt > 0 ? (live.u - live.prevU) / dt : 0;
     live.prevU = live.u;
-    live.vel += (v - live.vel) * Math.min(1, dt * 8);
-    if (Math.abs(live.vel) > 0.004) live.dir += (Math.sign(live.vel) - live.dir) * Math.min(1, dt * 10);
+    live.vel += (v - live.vel) * (1-Math.exp(-dt*8));
+    if (Math.abs(live.vel) > 0.004) live.dir += (Math.sign(live.vel) - live.dir) * (1-Math.exp(-dt*10));
     live.warp = launch(progressRef.current);
-    live.speed += (live.travel * (0.4 + 0.6 * fx.boost) - live.speed) * Math.min(1, dt * 4);
+    live.speed += (live.travel * (0.4 + 0.6 * fx.boost) - live.speed) * (1-Math.exp(-dt*4));
     sample(rig, live.u, tmp.path);
     live.ball.copy(tmp.path);
 
@@ -161,7 +172,7 @@ function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject
       c.fov = fovT;
       c.roll = rollT;
     } else {
-      const k = calm ? 1 : 1 - Math.exp(-dt * 8);
+      const k = calm ? 1 : 1 - Math.exp(-dt * 12);
       c.pos.lerp(tmp.fp, k);
       c.look.lerp(tmp.fl, k);
       c.fov += (fovT - c.fov) * k;
@@ -169,6 +180,7 @@ function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject
     }
     const grp = rigRef.current;
     if (grp) {
+      grp.updateWorldMatrix(true,false);
       tmp.w.copy(c.pos).applyMatrix4(grp.matrixWorld);
       expCam.px = tmp.w.x;
       expCam.py = tmp.w.y;
@@ -181,7 +193,7 @@ function Driver({ rig, live, rigRef }: { rig: Rig; live: Live; rigRef: RefObject
     expCam.fov = c.fov;
     expCam.roll = c.roll;
     expCam.on = 1;
-  });
+  },-4);
   return null;
 }
 
@@ -527,11 +539,11 @@ function Impact({ live }: { live: Live }) {
     <>
       <mesh ref={ring1} position={[lx, ly + 0.03, lz]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={3}>
         <ringGeometry args={[0.9, 1, 96]} />
-        <meshBasicMaterial ref={m1} color={TEAL_LIGHT} transparent opacity={0.9} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} side={THREE.DoubleSide} />
+        <meshBasicMaterial ref={m1} color={TEAL_LIGHT} transparent opacity={0.9} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} side={THREE.DoubleSide} forceSinglePass />
       </mesh>
       <mesh ref={ring2} position={[lx, ly + 0.03, lz]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={3}>
         <ringGeometry args={[0.93, 1, 96]} />
-        <meshBasicMaterial ref={m2} color={TEAL} transparent opacity={0.8} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} side={THREE.DoubleSide} />
+        <meshBasicMaterial ref={m2} color={TEAL} transparent opacity={0.8} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} toneMapped={false} side={THREE.DoubleSide} forceSinglePass />
       </mesh>
       <sprite ref={flash} position={[lx, ly + 0.2, lz]} scale={[2.6, 2.6, 1]} renderOrder={7}>
         <spriteMaterial ref={fm} map={glow} color="#d8fff8" transparent opacity={0.9} depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />

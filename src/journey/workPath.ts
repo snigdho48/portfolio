@@ -7,6 +7,7 @@ import { REF_ASPECT, STATION_Z, ndcToLocal, halfH, halfW, smooth } from "./layou
  * Authored in screen space (NDC at depth d) so the front panel reads
  * ~48% of a 1440x900 viewport and the chain stays right of the copy column.
  */
+export const PANEL_FADE_START = .67;
 export const PANEL_W = 4.4;
 export const PANEL_H = 2.75;
 
@@ -219,6 +220,6 @@ export function panelPose(s: number, o: PanelPose): PanelPose {
   o.bright = brightness(behind);
   o.front = 1 - smooth(Math.abs(s));
   o.scale = 1 - .025 * behind - .04 * smooth(leaving);
-  o.fade = (1 - smooth((leaving-.67)/.33)) * (1 - smooth((behind-4.5)/5));
+  o.fade = (1 - smooth((leaving-PANEL_FADE_START)/(1-PANEL_FADE_START))) * (1 - smooth((behind-4.5)/5));
   return o;
 }

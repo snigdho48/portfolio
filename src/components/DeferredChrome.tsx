@@ -14,7 +14,7 @@ const ScrollRing = lazy(() => import("./ScrollRing"));
 const CommandPalette = lazy(() => import("./CommandPalette"));
 
 /**
- * Non-critical chrome — loaded after first paint so mobile StaticLanding
+ * Non-critical chrome loads after first paint so the opening scene
  * doesn't pay for cmdk / cursor / preloader on the critical path.
  */
 export default function DeferredChrome() {

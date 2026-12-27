@@ -1,3 +1,4 @@
+import { fx } from "./scrollFx";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { useMemo,useRef } from "react";
@@ -56,14 +57,14 @@ export default function GravityWell({center}:{center:THREE.Vector3}){
   const body = useRef<THREE.Mesh<THREE.PlaneGeometry,THREE.ShaderMaterial>>(null);
   const uniforms=useMemo(()=>({uTime:{value:0},uFade:{value:0}}),[]);
   const calm=useMemo(()=>prefersReducedMotion(),[]);
-  useFrame(({camera,clock})=>{
+  useFrame(({camera})=>{
     const mesh=body.current;
     if(!mesh?.parent?.visible)return;
     const p=progressRef.current;
     const growth=orbitCapture(p);
     mesh.scale.setScalar((.4+.6*growth)*(1-.65*saCollapse(p)));
     mesh.quaternion.copy(camera.quaternion);
-    mesh.material.uniforms.uTime.value=calm?0:clock.elapsedTime;
+    mesh.material.uniforms.uTime.value=calm?0:fx.time;
   });
   return <mesh position={center} ref={body} renderOrder={4}>
     <planeGeometry args={[5.2,5.2]}/>

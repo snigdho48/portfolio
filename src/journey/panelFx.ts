@@ -40,12 +40,10 @@ export function getPanelVignette(): THREE.CanvasTexture {
   return vig;
 }
 
-const clouds: THREE.CanvasTexture[] = [];
-/** Soft, noisy cloud puff (many overlapping blobs under a radial mask) for layered volumetric fog. */
-export function getCloud(i: number): THREE.CanvasTexture {
-  const k = i % 3;
-  if (clouds[k]) return clouds[k];
-  const S = 256;
+// The masks are white smoke over transparent black. Store luminance
+// and alpha separately so bilinear sampling at the edges is unchanged.
+let clouds: THREE.DataArrayTexture | undefined;
+function cloudPixels(k:number,S:number) {
   const c = document.createElement("canvas");
   c.width = c.height = S;
   const ctx = c.getContext("2d")!;
@@ -68,10 +66,34 @@ export function getCloud(i: number): THREE.CanvasTexture {
   m.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = m;
   ctx.fillRect(0, 0, S, S);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  clouds[k] = t;
-  return t;
+  return ctx.getImageData(0,0,S,S).data;
+}
+
+export function getCloudArray(){
+  if(clouds)return clouds;
+  const side=256, layers=3;
+  const data=new Uint8Array(side*side*layers*2);
+  const linear=Uint8Array.from({length:256},(_,i)=>Math.round(THREE.ColorManagement.colorSpaceToWorking(
+    new THREE.Color(i/255,0,0),THREE.SRGBColorSpace).r*255));
+  for(let layer=0;layer<layers;layer++){
+    const pixels=cloudPixels(layer,side);
+    let dst=layer*side*side*2;
+    for(let y=side-1;y>=0;y--){
+      for(let x=0;x<side;x++){
+        const src=4*(y*side+x);
+        data[dst++]=linear[pixels[src]];
+        data[dst++]=pixels[src+3];
+      }
+    }
+  }
+  const texture=new THREE.DataArrayTexture(data,side,side,layers);
+  texture.format=THREE.RGFormat;
+  texture.magFilter=THREE.LinearFilter;
+  texture.minFilter=THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps=true;
+  texture.needsUpdate=true;
+  clouds=texture;
+  return texture;
 }
 
 let beam: THREE.CanvasTexture | null = null;

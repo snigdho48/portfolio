@@ -2,15 +2,17 @@ import { useEffect, type ReactNode } from "react";
 import { afterFirstPaint, isCoarsePointer, prefersReducedMotion } from "@/utils/heroCapabilities";
 import { scrollNav } from "./scrollNav";
 import { useJourneyProgress } from "./JourneyProgressContext";
-import { updateStationOpacity } from "./updateStationOpacity";
+import { createStationUpdater } from "./updateStationOpacity";
+import { measureScreenAnchors, portraitAnchor, relayAnchor } from "./screenAnchors";
 import { fx } from "./scrollFx";
 import { experience, projects } from "@/data/portfolio";
 import { EXP_PLATEAU } from "./expTimeline";
 import { expScroll, presentY } from "./expScroll";
 import { workScroll } from "./workScroll";
+import { createStationWheel } from "./stationWheel";
 
 /**
- * Lenis + GSAP ScrollTrigger scrub -> journey target progress.
+ * Sample Lenis and native scroll through one ScrollTrigger.
  * One shared gsap.ticker drives lenis.raf.
  * Station opacity is updated from the same onUpdate (no per-frame React state).
  */
@@ -31,8 +33,14 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
     let destroy: (() => void) | undefined;
     let cancelled = false;
 
+    const updateStationOpacity=createStationUpdater();
     let lastStation = -1;
+    let lastProgress = -1;
     const applyProgress = (progress: number) => {
+      // Pinned projects and roles advance their own indices while the
+      // section opacity and camera target stay constant.
+      if(progress===lastProgress)return;
+      lastProgress=progress;
       const st = Math.round(progress * 5);
       if (st !== lastStation) {
         if (lastStation !== -1) window.dispatchEvent(new CustomEvent("journey-station", { detail: st }));
@@ -132,28 +140,51 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
           if (x) expScroll.startY = x.getBoundingClientRect().top + window.scrollY;
           const trackTop = track.getBoundingClientRect().top + window.scrollY;
           measureAnchors(trackTop);
+          measureScreenAnchors(track);
         };
         measurePin();
         measureStart();
 
-        const lenis = new Lenis({
+        const stationWheel = createStationWheel();
+        const lenis: InstanceType<typeof Lenis> = new Lenis({
           // Premium inertia: long exponential ease-out, slightly damped wheel,
           // native touch on coarse pointers (syncTouch stays off).
           duration: 1.35,
           easing: (t: number) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
           smoothWheel: !prefersReducedMotion(),
           wheelMultiplier: 0.9,
+          virtualScroll: (input) => {
+            const e = input.event;
+            if (!(e instanceof WheelEvent) || !input.deltaY || e.ctrlKey || e.metaKey ||
+                e.defaultPrevented || !e.cancelable || !lenis.options.smoothWheel ||
+                lenis.isStopped || lenis.isLocked) return true;
+            if (e.target instanceof Element && e.target.closest(
+              "[data-lenis-prevent],[data-lenis-prevent-wheel],[data-lenis-prevent-vertical]"
+            )) return true;
+            input.deltaY = stationWheel(lenis.targetScroll, input.deltaY, e.timeStamp,
+              presentY(), skillsY, skillsEnd, aboutY, aboutEnd, contactY);
+            if (input.deltaY !== 0) return true;
+            // A zero delta makes Lenis return before preventing native
+            // scroll. Consume only excess momentum at the landing.
+            e.preventDefault();
+            return false;
+          },
           touchMultiplier: 1.2,
           syncTouch: false,
         });
         lenis.on("scroll", ScrollTrigger.update);
+        const frameTime=()=> {
+          const t=document.timeline.currentTime;
+          return typeof t==="number" ? t : performance.now();
+        };
+        let prevTime=frameTime();
         lenis.on("scroll", (e: { velocity: number }) => {
-          fx.vel = e.velocity;
+          const now=frameTime();
+          fx.vel = e.velocity*16.667/Math.max(5,Math.min(55,now-prevTime));
+          prevTime = now;
         });
 
-        const ticker = (time: number) => {
-          lenis.raf(time * 1000);
-        };
+        const ticker=()=>lenis.raf(frameTime());
         gsap.ticker.add(ticker);
         gsap.ticker.lagSmoothing(0);
 
@@ -250,41 +281,39 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
         window.addEventListener("keydown", onKey);
         (window as unknown as { __snapPoints?: () => unknown }).__snapPoints = () => scrollNav.points();
 
-        const proxy = { t: 0 };
-        const tween = gsap.to(proxy, {
-          t: 1,
-          ease: "none",
-          scrollTrigger: {
-            trigger: track,
-            start: "top top",
-            end: "bottom bottom",
-            scrub: 0.35,
-            invalidateOnRefresh: true,
-            onRefreshInit: measurePin,
-            onRefresh: measureStart,
-            onUpdate: (self) => {
-              const range = self.end - self.start;
-              const y = self.scroll() - self.start;
-              const E = workScroll.length;
-              const w0 = workScroll.startY - self.start;
-              const pinned = Math.min(E, Math.max(0, y - w0));
-              const E2 = expScroll.length;
-              const e0 = expScroll.startY - self.start;
-              const pinnedE = Math.min(E2, Math.max(0, y - e0));
-              const base = range - E - E2;
-              // Use the last part of the pin for takeoff. A single wheel step
-              // from Present should already move the light.
-              const start = presentY();
-              const top = y + self.start;
-              const pa = top>start && top<skillsY
-                ? .4 + .2*(top-start)/(skillsY-start)
-                : progressAt(y - pinned - pinnedE);
-              const p = pa >= 0 ? pa : base > 0 ? (y - pinned - pinnedE) / base : self.progress;
-              applyProgress(Math.min(1, Math.max(0, p)));
-              workTargetRef.current = (pinned / E) * (count - 1);
-              const ef = pinnedE / E2;
-              expTargetRef.current = ef;
-            },
+        // The camera owns damping. Tracking the actual scrollbar eliminates
+        // a second tween that continued ticking after every wheel event.
+        const journey=ScrollTrigger.create({
+          trigger: track,
+          start: "top top",
+          end: "bottom bottom",
+          invalidateOnRefresh: true,
+          onRefreshInit: measurePin,
+          onRefresh: measureStart,
+          onUpdate: (self) => {
+            const range = self.end - self.start;
+            const y = self.scroll() - self.start;
+            const E = workScroll.length;
+            const w0 = workScroll.startY - self.start;
+            const pinned = Math.min(E, Math.max(0, y - w0));
+            const E2 = expScroll.length;
+            const e0 = expScroll.startY - self.start;
+            const pinnedE = Math.min(E2, Math.max(0, y - e0));
+            const base = range - E - E2;
+            // Use the last part of the pin for takeoff. A single wheel step
+            // from Present should already move the light.
+            const start = presentY();
+            const top = y + self.start;
+            portraitAnchor.scroll(top);
+            relayAnchor.scroll(top);
+            const pa = top>start && top<skillsY
+              ? .4 + .2*(top-start)/(skillsY-start)
+              : progressAt(y - pinned - pinnedE);
+            const p = pa >= 0 ? pa : base > 0 ? (y - pinned - pinnedE) / base : self.progress;
+            applyProgress(Math.min(1, Math.max(0, p)));
+            workTargetRef.current = (pinned / E) * (count - 1);
+            const ef = pinnedE / E2;
+            expTargetRef.current = ef;
           },
         });
         ScrollTrigger.refresh();
@@ -313,12 +342,20 @@ export default function JourneyScroll({ children }: { children: ReactNode }) {
         const formResize = new ResizeObserver(refreshLayout);
         if (contact) formResize.observe(contact);
         method?.addEventListener("toggle", refreshLayout);
+        // Reflow of the grid (fonts, validation errors or adaptive content)
+        // can move the anchor even if the viewport itself did not change.
+        const measureScreens=()=>measureScreenAnchors(track);
+        const screenResize=new ResizeObserver(measureScreens);
+        for(const el of track.querySelectorAll("#about .journey-about,#contact .journey-contact,.portrait-orbit,.relay-window"))
+          screenResize.observe(el);
+        document.fonts.addEventListener("loadingdone",measureScreens);
         destroy = () => {
           formResize.disconnect();
+          screenResize.disconnect();
+          document.fonts.removeEventListener("loadingdone",measureScreens);
           method?.removeEventListener("toggle", refreshLayout);
           cancelAnimationFrame(layoutFrame);
-          tween.scrollTrigger?.kill();
-          tween.kill();
+          journey.kill();
           window.clearTimeout(idleT);
           window.removeEventListener("pointerdown", onDown);
           window.removeEventListener("pointerup", onUp);

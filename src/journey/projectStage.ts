@@ -10,7 +10,12 @@ export function projectStage(slug:string,accent:string) {
   const light = new THREE.Color(accent).multiplyScalar(1.65);
   const add=(g:THREE.BufferGeometry,x:number,y:number,z:number,c:THREE.Color)=>{
     const rgb=new THREE.BufferAttribute(new Float32Array(g.attributes.position.count*3),3);
-    for(let i=0;i<rgb.count;i++) rgb.setXYZ(i,c.r,c.g,c.b);
+    const module=new THREE.BufferAttribute(new Float32Array(rgb.count*3),3);
+    for(let i=0;i<rgb.count;i++){
+      rgb.setXYZ(i,c.r,c.g,c.b);
+      module.setXYZ(i,x,parts.length<2?0:1,c===light?1:0);
+    }
+    g.setAttribute("partInfo",module);
     g.setAttribute("color",rgb);
     parts.push(g.translate(x,y,z));
   };
@@ -71,5 +76,36 @@ export function projectStage(slug:string,accent:string) {
   const model=mergeGeometries(parts);
   parts.forEach(part=>part.dispose());
   return model;
+}
+
+// Keep a single material for the entire diorama. The base remains fixed
+// while the buildings, screens, data nodes and rails extend in sequence.
+export function stageMotion(){
+  const lift=new THREE.Uniform(0);
+  const scan=new THREE.Uniform(0);
+  const inspect=new THREE.Uniform(0);
+  function compile(shader:THREE.WebGLProgramParametersWithUniforms){
+    Object.assign(shader.uniforms,{lift,scan,inspect});
+    shader.vertexShader=`
+      attribute vec3 partInfo;
+      uniform float lift,scan,inspect;
+      varying float energy;
+    `+shader.vertexShader.replace("#include <begin_vertex>",`
+      #include <begin_vertex>
+      float start=.32*(partInfo.x+1.55)/3.1;
+      float growth=smoothstep(start,start+.68,lift);
+      float raised=partInfo.y*growth;
+      float distanceToWave=abs(position.x-scan);
+      float wave=exp(-distanceToWave*6.);
+      transformed.y*=mix(1.,growth*(1.+.15*inspect),partInfo.y);
+      transformed.z+=raised*(.07*inspect+.09*(1.-growth));
+      energy=partInfo.z*(.24+1.75*wave)+raised*wave*.54;
+    `);
+    shader.fragmentShader="varying float energy;\n"+shader.fragmentShader.replace(
+      "#include <emissivemap_fragment>",
+      "#include <emissivemap_fragment>\n totalEmissiveRadiance+=energy*(vColor.rgb+vec3(.05,.11,.14));"
+    );
+  }
+  return {lift,scan,inspect,compile};
 }
 

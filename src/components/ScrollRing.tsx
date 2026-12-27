@@ -12,22 +12,35 @@ export default function ScrollRing() {
 
   useEffect(() => {
     let raf = 0;
+    let max = 0;
+    const narrow = window.matchMedia("(max-width: 900px)");
     const update = () => {
       raf = 0;
-      const max = document.documentElement.scrollHeight - window.innerHeight;
-      const p = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+      const y = window.scrollY;
+      const p = max > 0 ? Math.min(1, Math.max(0, y / max)) : 0;
       if (arc.current) arc.current.style.strokeDashoffset = String(C * (1 - p));
-      btn.current?.classList.toggle("is-visible", window.scrollY > 40);
+      btn.current?.classList.toggle("is-visible", y > 40);
     };
     const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(update);
+      if (!raf && !narrow.matches) raf = requestAnimationFrame(update);
     };
-    update();
+    // Read geometry only on reflow (including form validation, disclosures
+    // and late fonts), before any of the ring's own style writes.
+    const measure = () => {
+      if (narrow.matches) return;
+      max = document.documentElement.scrollHeight - window.innerHeight;
+      onScroll();
+    };
+    const size = new ResizeObserver(measure);
+    size.observe(document.body);
+    size.observe(document.documentElement);
+    measure();
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    window.addEventListener("resize", measure);
     return () => {
+      size.disconnect();
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", measure);
       cancelAnimationFrame(raf);
     };
   }, []);

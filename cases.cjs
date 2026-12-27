@@ -1,7 +1,7 @@
 const {chromium}=require('playwright'),assert=require('node:assert/strict');
 const slugs=['braincount','papercable','maaty','reachable','omnichannel','dbid','authentiqa','eddy'];
 (async()=>{
- const b=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
+ const b=await (await import('./browser.mjs')).launch();
  try{
  for(const width of [1280,390]){
  const p=await b.newPage({viewport:{width,height:width===390?844:760},hasTouch:width===390});
@@ -9,12 +9,16 @@ const slugs=['braincount','papercable','maaty','reachable','omnichannel','dbid',
  p.on('pageerror',e=>errors.push(e.message));
  p.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,500))});
  p.setDefaultTimeout(7000);
- await p.goto('http://127.0.0.1:5186/work/braincount');
+ await p.goto('http://127.0.0.1:5195/work/braincount');
  for(const slug of slugs){
  await p.waitForURL('**/work/'+slug);
  await p.waitForSelector('.display-frame img');
  await p.waitForFunction(()=>document.querySelector('.display-frame img')?.naturalWidth>0);
- await p.waitForSelector('.project-sky canvas');
+ await p.waitForSelector('.project-sky canvas[data-engine]');
+ assert.ok(await p.locator('.project-sky canvas').evaluate(canvas=>{
+   const gl=canvas.getContext('webgl2');
+   return gl instanceof WebGL2RenderingContext && !gl.isContextLost();
+ }), 'Expected an active WebGL 2 sky on '+slug);
  await p.waitForTimeout(1250);
  await p.screenshot({path:'review/'+width+'-'+slug+'.jpg',quality:91});
  const n=await p.locator('.filmstrip button').count();

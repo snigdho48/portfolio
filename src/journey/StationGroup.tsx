@@ -1,5 +1,5 @@
-import { useRef, type ReactNode } from "react";
-import { useFrame, useThree } from "@react-three/fiber";
+import { useRef, useLayoutEffect, type ReactNode } from "react";
+import { extend, useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { useJourneyProgress } from "./JourneyProgressContext";
 import { stationActive, type StationKey } from "./stationVisibility";
@@ -10,6 +10,31 @@ type Fadeable = {
   mat: THREE.Material;
   base: number;
 };
+
+type StationLight = { l: THREE.Light; base: number };
+
+// Three traverses invisible subtrees for matrix updates even though the
+// renderer will skip their draw calls. A station owns all its children.
+// Its first visible render (including warm-up) refreshes the whole subtree.
+const StationRoot = extend(class extends THREE.Group {
+  override updateMatrixWorld(force?: boolean) {
+    if (this.visible) super.updateMatrixWorld(force);
+  }
+});
+
+function applyVisibility(materials:Fadeable[],lights:StationLight[],active:number){
+  for (const {mat,base} of materials){
+    const uniforms=(mat as THREE.ShaderMaterial).uniforms;
+    if(uniforms?.uFade)uniforms.uFade.value=active;
+    else {
+      mat.opacity=base*active*(mat.userData.mul ?? 1);
+      // Only opt in for additive materials with no depth writes. Use
+      // the final opacity so the echo can reappear on a reversal.
+      if(mat.userData.omitAtZero)mat.visible=mat.opacity!==0;
+    }
+  }
+  for(const {l,base} of lights)l.intensity=base*active;
+}
 
 /**
  * Wraps one station's 3D content: exclusive visibility (visible=false outside
@@ -27,11 +52,14 @@ export default function StationGroup({
   const ref = useRef<THREE.Group>(null);
   const { progressRef, flyActiveRef } = useJourneyProgress();
   const list = useRef<Fadeable[]>([]);
-  const lights = useRef<{ l: THREE.Light; base: number }[]>([]);
-  const frame = useRef(0);
-  const last = useRef(-1);
+  const lights = useRef<StationLight[]>([]);
+  const strength=useRef(0);
   const size = useThree((s) => s.size);
 
+  useLayoutEffect(()=>{list.current=[];},[children]);
+
+  // Resolve visibility after the camera, before the child poses. Otherwise
+  // entering a station draws every panel at its initial pose for one frame.
   useFrame(() => {
     const g = ref.current;
     if (!g) return;
@@ -43,10 +71,8 @@ export default function StationGroup({
     if (id === "work" && flyActiveRef.current) active = 1;
     const vis = active > 0.001;
     if (g.visible !== vis) g.visible = vis;
-    if (!vis) {
-      last.current = -1;
-      return;
-    }
+    strength.current=active;
+    if(!vis)return;
 
     const aspect = size.width / size.height;
     if (id === "hero") {
@@ -58,9 +84,9 @@ export default function StationGroup({
     }
     stationOrigin(id, size.width, size.height, g.scale.z, g.position);
 
-    if (frame.current++ % 90 === 0 || list.current.length === 0) {
+    if (list.current.length === 0) {
       const mats = new Set<THREE.Material>();
-      const ls: { l: THREE.Light; base: number }[] = [];
+      const ls: StationLight[] = [];
       g.traverse((o) => {
         const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
         if (m) (Array.isArray(m) ? m : [m]).forEach((x) => mats.add(x));
@@ -78,23 +104,19 @@ export default function StationGroup({
         return { mat, base: mat.userData.baseOpacity as number };
       });
       lights.current = ls;
-      last.current = -1;
     }
+  },-5);
 
-    {
-      last.current = active;
-      for (const f of list.current) {
-        const u = (f.mat as THREE.ShaderMaterial).uniforms;
-        if (u && u.uFade) u.uFade.value = active;
-        else f.mat.opacity = f.base * active * ((f.mat.userData.mul as number | undefined) ?? 1);
-      }
-      for (const f of lights.current) f.l.intensity = f.base * active;
-    }
+  // Children write the current frame's local opacity multipliers at
+  // priority zero. Apply them once, after those child callbacks.
+  useFrame(()=>{
+    if(!ref.current?.visible)return;
+    applyVisibility(list.current,lights.current,strength.current);
   });
 
   return (
-    <group ref={ref} position={[0, 0, STATION_Z[id]]} visible={id === "hero"}>
+    <StationRoot name={id} ref={ref} position={[0, 0, STATION_Z[id]]} visible={id === "hero"}>
       {children}
-    </group>
+    </StationRoot>
   );
 }

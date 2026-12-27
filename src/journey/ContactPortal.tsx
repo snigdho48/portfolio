@@ -1,10 +1,12 @@
+import { fx } from "./scrollFx";
 import { useFrame } from "@react-three/fiber";
 import { useMemo,useRef,type RefObject } from "react";
 import * as THREE from "three";
 import { getRadialGlow } from "./glow";
 import { halfH, smooth } from "./layout";
 import type { ContactFlight } from "./contactFlight";
-import { Avionics, SolarGlass } from "./RelayFinish";
+import { Avionics, RigidParts, SolarGlass } from "./RelayFinish";
+import { useSolarArray } from "./relaySurface";
 import { relayArrival, relayPulse } from "./transitions";
 import { useJourneyProgress } from "./JourneyProgressContext";
 import { prefersReducedMotion } from "@/utils/heroCapabilities";
@@ -14,13 +16,15 @@ const silver={color:"#cfdfeb",roughness:.32,metalness:.83,envMapIntensity:1.16};
 const gold={...silver,color:"#ffba63",emissive:"#69320c",envMapIntensity:.65,roughness:.49};
 const carbon={...silver,color:"#334456",roughness:.46};
 
-function ArrayWing({side}:{side:number}){
+function ArrayWing({side,solar}:{side:number;solar:THREE.Texture}){
   return <group position-x={side*1.26} rotation-x={-.28}>
-    <mesh rotation-z={Math.PI/2}><cylinderGeometry args={[.062,.062,2.83,8]}/><meshStandardMaterial {...silver}/></mesh>
-    {[-.585,.585].map(x=><group key={x} position-x={x}>
-      <mesh><boxGeometry args={[1.14,1.35,.085]}/><meshStandardMaterial {...silver}/></mesh>
-      <SolarGlass/>
-    </group>)}
+    <RigidParts>
+      <mesh rotation-z={Math.PI/2}><cylinderGeometry args={[.062,.062,2.83,8]}/><meshStandardMaterial name="frame" {...silver}/></mesh>
+      {[-.585,.585].map(x=><group key={x} position-x={x}>
+        <mesh><boxGeometry args={[1.14,1.35,.085]}/><meshStandardMaterial name="frame" {...silver}/></mesh>
+        <SolarGlass solar={solar}/>
+      </group>)}
+    </RigidParts>
   </group>;
 }
 
@@ -32,11 +36,13 @@ function Antenna({tip}:{tip:RefObject<THREE.Mesh | null>}){
   return <group rotation={[.9,0,-.29]} position={[.03,.36,.42]}>
     <mesh><latheGeometry args={[dish,56]}/><meshStandardMaterial {...silver} side={THREE.DoubleSide}/></mesh>
     <mesh rotation-x={Math.PI/2} position-y={.26}><torusGeometry args={[.6,.021,8,56]}/><meshBasicMaterial color="#beeaff"/></mesh>
-    {[0,1,2].map(i=><group key={i} rotation-y={i*Math.PI*2/3}>
-      <mesh position={[.29,.45,0]} rotation-z={1.01}>
-        <cylinderGeometry args={[.009,.012,.673,8]}/><meshStandardMaterial {...silver}/>
-      </mesh>
-    </group>)}
+    <RigidParts>
+      {[0,1,2].map(i=><group key={i} rotation-y={i*Math.PI*2/3}>
+        <mesh position={[.29,.45,0]} rotation-z={1.01}>
+          <cylinderGeometry args={[.009,.012,.673,8]}/><meshStandardMaterial name="support" {...silver}/>
+        </mesh>
+      </group>)}
+    </RigidParts>
     <mesh position-y={.32}><cylinderGeometry args={[.018,.049,.69,12]}/><meshStandardMaterial {...gold}/></mesh>
     <mesh position-y={.65}><cylinderGeometry args={[.09,.064,.17,12]}/><meshStandardMaterial {...carbon}/></mesh>
     <mesh ref={tip} position-y={.75}><sphereGeometry args={[.044,12,8]}/><meshBasicMaterial color="#75fff4"/></mesh>
@@ -50,22 +56,23 @@ function Antenna({tip}:{tip:RefObject<THREE.Mesh | null>}){
 // when the form wraps or the mobile keyboard changes the viewport.
 export default function ContactPortal({flight}:{flight:ContactFlight}){
   const {progressRef,pointerRef}=useJourneyProgress();
+  const solar=useSolarArray();
   const tip=useRef<THREE.Mesh>(null);
   const right=useRef<THREE.Group>(null);
   const left=useRef<THREE.Group>(null);
   const echo=useRef<THREE.Mesh<THREE.TorusGeometry,THREE.MeshBasicMaterial>>(null);
   const body=useRef<THREE.Group>(null);
-  const anchor=useRef<HTMLElement|null>(null);
   const rig=useRef<THREE.Group>(null);
   const waves=useRef<THREE.Group>(null);
   const calm=useMemo(()=>prefersReducedMotion(),[]);
-  useFrame(({clock,size},dt)=>{
+  useFrame(({size})=>{
+    const dt=fx.delta;
     const parent=rig.current,unit=body.current;
     if(!parent||!unit||!parent.parent?.visible||!waves.current)return;
-    if(!anchor.current?.isConnected)anchor.current=document.querySelector(".relay-window");
-    if(!anchor.current)return;
-    const rect=anchor.current.getBoundingClientRect();
     const p=progressRef.current;
+    const rect=flight.relay.rect;
+    if(!rect || (!calm && p<.904)){parent.visible=false;return;}
+    parent.visible=true;
     const arrival=calm?1:relayArrival(p);
     const settle=calm?1:smooth((p-.957)/.032);
     const pulse=calm?1:relayPulse(p);
@@ -73,7 +80,7 @@ export default function ContactPortal({flight}:{flight:ContactFlight}){
     const resting=Math.min(rect.width/7.45,rect.height/3.72);
     const approach=Math.min(size.width*.116,size.height*.117);
     const scale=THREE.MathUtils.lerp(approach,resting,settle)*units;
-    const t=calm?0:clock.elapsedTime;
+    const t=calm?0:fx.time;
     parent.position.set(
       (rect.x+rect.width*.5-size.width*.5)*units*settle,
       THREE.MathUtils.lerp(-size.height*.115,size.height*.5-rect.top-rect.height*.5,settle)*units,
@@ -88,6 +95,15 @@ export default function ContactPortal({flight}:{flight:ContactFlight}){
     if(right.current)right.current.rotation.y=fold;
     if(left.current)left.current.rotation.y=-fold;
     if(tip.current && echo.current){
+      // Slew the dish before sampling the receiver so the beam always
+      // meets the moving feed horn, including during a backwards scrub.
+      const dish=tip.current.parent!;
+      const lock=smooth((p-.931)/.039);
+      const scan=(1-lock)*.79;
+      dish.rotation.x=THREE.MathUtils.damp(dish.rotation.x,.9-scan+.075*Math.cos(t*.55),9,dt);
+      dish.rotation.z=THREE.MathUtils.damp(dish.rotation.z,-.29+scan*.7+.058*Math.sin(t*.8),9,dt);
+      const ping=(t*.35)%1;
+      tip.current.scale.setScalar(1+lock*.55*Math.pow(1-ping,7));
       tip.current.getWorldPosition(flight.receiver);
       const ring=echo.current;
       ring.visible=pulse>0 && pulse<1;
@@ -98,6 +114,9 @@ export default function ContactPortal({flight}:{flight:ContactFlight}){
         ring.material.userData.mul=.82*smooth(pulse/.12)*(1-smooth(pulse/.85));
       }
     }
+    // The rings are fully transparent outside the pulse.
+    waves.current.visible=pulse>0;
+    if(!waves.current.visible)return;
     waves.current.children.forEach((mesh,i)=>{
       const phase=(t*.35+i/3)%1;
       mesh.scale.setScalar(.62+phase*2.66);
@@ -115,19 +134,22 @@ export default function ContactPortal({flight}:{flight:ContactFlight}){
       </group>
       <mesh ref={echo} visible={false} rotation={[.54,0,.18]}>
         <torusGeometry args={[1,.009,8,128]}/>
-        <meshBasicMaterial transparent color="#80fff4" depthWrite={false} blending={THREE.AdditiveBlending}/>
+        <meshBasicMaterial transparent color="#80fff4" depthWrite={false}
+          blending={THREE.AdditiveBlending} userData={{omitAtZero:true}}/>
       </mesh>
       <group ref={body}>
-        <group ref={right} position-x={.57}><ArrayWing side={1}/></group>
-        <group ref={left} position-x={-.57}><ArrayWing side={-1}/></group>
-        <Avionics/>
-        {[-.52,.52].map(y=><mesh key={y} position-y={y}>
-          <boxGeometry args={[1.12,.12,.98]}/><meshStandardMaterial {...silver}/>
-        </mesh>)}
-        <mesh position={[0,-.2,.48]}><boxGeometry args={[.81,.32,.1]}/><meshStandardMaterial {...carbon}/></mesh>
-        {[-.25,0,.25].map(x=><mesh key={x} position={[x,-.2,.54]}>
-          <boxGeometry args={[.15,.034,.018]}/><meshBasicMaterial color="#89fff8"/>
-        </mesh>)}
+        <group ref={right} position-x={.57}><ArrayWing solar={solar} side={1}/></group>
+        <group ref={left} position-x={-.57}><ArrayWing solar={solar} side={-1}/></group>
+        <RigidParts>
+          <Avionics/>
+          {[-.52,.52].map(y=><mesh key={y} position-y={y}>
+            <boxGeometry args={[1.12,.12,.98]}/><meshStandardMaterial name="frame" {...silver}/>
+          </mesh>)}
+          <mesh position={[0,-.2,.48]}><boxGeometry args={[.81,.32,.1]}/><meshStandardMaterial {...carbon}/></mesh>
+          {[-.25,0,.25].map(x=><mesh key={x} position={[x,-.2,.54]}>
+            <boxGeometry args={[.15,.034,.018]}/><meshBasicMaterial name="status" color="#89fff8"/>
+          </mesh>)}
+        </RigidParts>
         <Antenna tip={tip}/>
       </group>
     </group>

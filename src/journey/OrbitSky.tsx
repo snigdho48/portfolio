@@ -1,4 +1,8 @@
-import { useFrame, useLoader } from "@react-three/fiber";
+import { useCloudAtlas } from "./cloudAtlas";
+import { eclipseShader } from "./eclipse";
+import { fx } from "./scrollFx";
+import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
+import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { prefersReducedMotion } from "@/utils/heroCapabilities";
@@ -11,67 +15,169 @@ import { skillsSpeed } from "./warp";
 
 // A telephoto view of the Earth. Solving the sphere per pixel keeps the
 // atmospheric rim subpixel smooth even during a close pass.
-const vertex = `
-varying vec2 screen;
-void main(){
-  screen = position.xy;
-  gl_Position = vec4(screen, 1., 1.);
-}`;
-
-const fragment = `
-varying vec2 screen;
-uniform sampler2D earth, noiseMap;
+// All of these coordinates are affine on the full-screen plane. Compute
+// them at the corners, leaving the non-linear surface and light terms per pixel.
+const coordinates = `
+varying vec2 screen, v, light, skyUV, rings;
+varying vec2 polar;
+flat varying vec2 region;
+varying vec3 sunDir;
 uniform float aspect, seconds, orbit, exposure, sunrise, flight, arrival, bank;
 uniform vec2 drift, ground;
 uniform float cityLock, returnPhase;
-uniform vec3 globe, tint;
-uniform float chapter, daylight;
+uniform vec3 globe, tint, giant;
+uniform vec2 earthCenter;
+uniform float chapter, daylight, axis;
 uniform float pass, longitude, tilt, sunTrack, altitude;
+`;
+const vertex = `
+${coordinates}
+void main(){
+  // A non-indexed 32 by 16 grid has six vertices per tile. The two
+  // shaders select complementary sets of whole tiles. This only bounds
+  // the costly surface calculations, never the image resolution.
+  int cell=gl_VertexID/6;
+  vec2 halfTile=vec2(aspect/32.,1./16.);
+  vec2 tileCenter=vec2(float(2*(cell%32)-31),float(15-2*(cell/32)))*halfTile;
+  vec2 closest=max(vec2(0.),abs(tileCenter-earthCenter)-halfTile);
+  float shell=pass>.01 ? .165 : .005;
+  bool planet=length(closest)<globe.z+shell && (exposure>0. || pass>.01);
+  vec2 ringDist=max(vec2(0.),abs(tileCenter-giant.xy)-halfTile);
+  // Bound both terms in eclipse(): the spherical halo and the much
+  // thinner inclined rings. Rotate the whole tile conservatively, then
+  // test the closest point against the widest possible slope (.240).
+  float ca=cos(axis),sa=sin(axis);
+  mat2 toRing=mat2(ca,-sa,sa,ca);
+  vec2 ringExtent=mat2(abs(toRing[0]),abs(toRing[1]))*halfTile;
+  vec2 local=max(vec2(0.),abs(toRing*(tileCenter-giant.xy))-ringExtent);
+  bool ring=length(ringDist)<giant.z*1.65+.001 ||
+            length(local/vec2(1.,.241))<giant.z*2.57+.001;
+  // Bound the ground-station pulse by whole tiles, with room for the
+  // full halo. At .90 screen units its largest term is below 3e-13.
+  vec2 nearCity=max(vec2(0.),abs(tileCenter-ground)-halfTile);
+  region=vec2(ring?1.:0.,cityLock>0. && dot(nearCity,nearCity)<.81 ? 1.:0.);
+  bool detail=planet || ring;
+  #ifdef OPEN_SKY
+    detail=!detail;
+  #endif
+  if(!detail){
+    gl_Position=vec4(2.,2.,2.,1.);
+    return;
+  }
+  screen = position.xy;
+  vec2 p = screen * vec2(aspect,1.);
+  skyUV = (p - drift) / (1.+.48*flight);
+  float c = cos(bank), s = sin(bank);
+  v = mat2(c,-s,s,c) * (p - drift*.55) - globe.xy;
+  float R = globe.z;
+  float sunX = min(sunTrack*aspect,R*.57);
+  vec2 source = vec2(sunX,sqrt(max(0.,R*R - sunX*sunX)));
+  light = v - source * (1. + altitude/R);
+  light.y += (1.-arrival)*.17;
+  sunDir = normalize(vec3(source/R,-.22));
+  float a = .77 + tilt - .18*(1.-smoothstep(.55,1.1,aspect));
+  polar = vec2(cos(a),sin(a));
+  rings=toRing*((p-giant.xy)/giant.z);
+  gl_Position = vec4(screen, 1., 1.);
+}`;
 
-float cloud(vec2 q) {
-  vec2 p = q * .032;
-  vec2 curl = texture2D(noiseMap, p*.24).rg - .5;
-  p += curl * .008;
-  float f = texture2D(noiseMap,p).x * .43;
-  f += texture2D(noiseMap,p*2.07).y * .27;
-  f += texture2D(noiseMap,p*4.21).x * .16;
-  f += texture2D(noiseMap,p*8.74).y * .09;
-  f += texture2D(noiseMap,p*17.4).x * .05;
-  return smoothstep(.24,.84,f);
+// Start three independent cloud reads, then issue the next one as each
+// result is consumed. Preserve accumulation order and the two mobile taps.
+function returnClouds(count:number){
+  const layers=Array.from({length:count},(_,i)=>i);
+  const samples=layers.map(i=>`
+    const float layer${i} = (${i}.+.5)/float(CLOUD_STEPS);
+    const float h${i} = .0018+.006*layer${i};
+    float z${i} = sqrt(max(.0001,1.-rho2/((1.+h${i})*(1.+h${i}))));
+    vec2 uv${i} = baseUV+(z${i}-viewN.z)*vec2(.168,-.378)+vec2(0.,layer${i}*.009);
+    vec2 cells${i} = texture2D(noiseMap,uv${i}).rg;`);
+  const integrate=layers.map(i=>`
+    float density${i} = smoothstep(.43,.81,baseDensity+dot(cells${i},vec2(.32,.21)));
+    opticalDepth += density${i}*((1.4-layer${i}*.75)/float(CLOUD_STEPS))/(.37+z${i});
+    trans = exp(-opticalDepth);
+    ${i<count-1?"intermediate += trans;":""}`);
+  const lead=3;
+  return [...samples.slice(0,lead),...integrate.flatMap((step,i)=>
+    i+lead<count ? [step,samples[i+lead]] : [step]
+  )].join("\n");
 }
+
+const fragment = `
+${coordinates}
+// Compile away the entire atmospheric integration on the night side.
+// The CPU selects this variant only when all three multipliers are zero.
+#if defined(NIGHT_SIDE) || defined(RETURN_ORBIT)
+  #define pass 0.0
+#endif
+// Specialize only exact zero multipliers. The ground station still has
+// clouds, a lit atmospheric rim and a sun direction before the disc rises.
+#ifdef DARK_THEME
+  #define daylight 0.0
+#endif
+#ifdef NIGHT_SIDE
+  #define cityLock 0.0
+  #define sunrise 0.0
+#endif
+#if defined(RETURN_ORBIT) || defined(NIGHT_SIDE)
+  // These programs only run on the journey. Project skies use the
+  // general program with the case study's tint.
+  #define chapter 0.0
+#endif
+uniform sampler2D earth, noiseMap;
+${eclipseShader}
+uniform sampler2D cloudAtlas;
+float cloud(vec2 q) { return texture2D(cloudAtlas,q*.128).r; }
 
 void main(){
   vec2 p = screen * vec2(aspect,1.);
-  vec2 uv = (p - drift) / (1.+.48*flight);
+  vec2 uv = skyUV;
   float band = uv.y - .42*uv.x - .3 + .18*sin(uv.x*2.+orbit);
   float gas = cloud(vec2(uv.x*.62,band*.95)+vec2(orbit,seconds*.003));
   float dust = exp(-abs(band)*2.9)*gas*gas;
   dust *= .52 + .48*smoothstep(-.35,.5,screen.x);
   vec3 col = vec3(.00065,.0019,.0055) + vec3(.012,.053,.106)*dust;
   col += vec3(.009,.04,.055)*gas*exp(-length(uv+vec2(1.,.25))*1.7);
-  float c = cos(bank), s = sin(bank);
-  vec2 pos = mat2(c,-s,s,c) * (p - drift*.55);
-  vec2 v = pos - globe.xy;
+  #ifndef OPEN_SKY
+    if(region.x>.5) col = eclipse(col,rings);
+  #endif
+  col *= 1.-.67*smoothstep(.73,.94,screen.y);
   float R = globe.z;
   float d = length(v) - R;
-  float px = max(fwidth(d),.0002);
-  float edge = 1. - smoothstep(-px,px,d);
-  float sunX = min(sunTrack*aspect,R*.57);
-  vec2 source = vec2(sunX,sqrt(R*R - sunX*sunX));
-  vec2 light = v - source;
-  light -= normalize(source)*altitude;
-  light.y += (1.-arrival)*.17;
-  float r = length(light);
+  #if defined(OPEN_SKY) && (defined(RETURN_ORBIT) || defined(NIGHT_SIDE))
+    // No terrain or atmosphere on this tile. Only light mode needs
+    // the antialiased edge in the final colour adjustment.
+    float edge = 0.;
+    if(daylight>0.){
+      float px = max(fwidth(d),.0002);
+      edge = 1. - smoothstep(-px,px,d);
+    }
+  #else
+    float px = max(fwidth(d),.0002);
+    float edge = 1. - smoothstep(-px,px,d);
+  #endif
+  #ifdef BEFORE_DAWN
+  float r = 0.;
+  #else
+  float r = sunrise > 0. ? length(light) : 0.;
+  #endif
+  // Keep the zero-valued uniform in the rim calculation. Folding hot
+  // into a literal changes rounding in a few HDR pixels on Intel.
   float hot = exp(-r*2.6)*sunrise;
+  #ifdef BEFORE_DAWN
+    #define sunrise 0.0
+  #endif
+  mat2 spin = mat2(polar.x,polar.y,-polar.y,polar.x);
 
   // Multiple heights through a thin moving shell. Each sample has a
   // different path length, wind and optical density at grazing angles.
-  float limb = exp(-abs(d)*19.);
-  if (d < .0015) {
-    vec3 n = vec3(v/R,sqrt(max(0.,1.-dot(v,v)/(R*R))));
-    // Tilt the equator into view, opening over South Asia.
-    float a = .77 + tilt - .18*(1.-smoothstep(.55,1.1,aspect));
-    n.yz = mat2(cos(a),sin(a),-sin(a),cos(a)) * n.yz;
+  float h = abs(d);
+  float limb = exp(-h*19.);
+  #ifndef OPEN_SKY
+  if (exposure > 0. && d < .0015) {
+    float rho2 = dot(v,v)/(R*R);
+    vec3 viewN = vec3(v/R,sqrt(max(0.,1.-rho2)));
+    vec3 n = viewN;
+    n.yz = spin * n.yz;
     float lon = atan(n.x,n.z);
     float lat = asin(clamp(n.y,-1.,1.));
     vec2 st = vec2(.748,.5) + vec2(lon,lat*2.)*.15915494;
@@ -87,7 +193,7 @@ void main(){
       float height = .0035 * pass;
       vec2 above = v / (R*(1.+height));
       float z = sqrt(max(0.,1. - dot(above,above)));
-      vec2 yz = mat2(cos(a),sin(a),-sin(a),cos(a))*vec2(above.y,z);
+      vec2 yz = spin*vec2(above.y,z);
       wind += vec2(atan(above.x,yz.y)-lon,2.*(asin(clamp(yz.x,-1.,1.))-lat))*.15915494;
     }
     vec2 weather = wind * vec2(39.,18.);
@@ -101,67 +207,111 @@ void main(){
       veil = smoothstep(.38,.92,cloud(jet + .11*sin(3.*jet.yx)));
       mist = mix(mist, smoothstep(.16,.93,mist)*(.36+.9*veil),pass);
     }
-    vec3 viewN = vec3(v/R,sqrt(max(0.,1.-dot(v/R,v/R))));
-    vec3 sunDir = normalize(vec3(source/R,-.22));
-    float gold = smoothstep(.32,1.,dot(viewN,sunDir));
     float trans = 1.;
     float haze = 0.;
     if(pass>0. || cityLock>0.) {
+      // All shell samples share a viewing ray. Factor the projected
+      // radius and the wind coordinates out of the integration loop.
+      vec2 baseUV=weather*.042+curl*.011+vec2(seconds*.00045,0.);
+      float baseDensity=mist*.47+veil*.13;
+      // Accumulate optical depth. Since the weights are linear, the
+      // difference between adjacent transmissions telescopes. Keep every
+      // layer and sample while avoiding a dependent product per layer.
+      float opticalDepth = 0.;
+      float intermediate = 0.;
+      const float dw = .58 / float(CLOUD_STEPS);
+      #ifdef RETURN_ORBIT
+        /* RETURN_CLOUDS */
+      #else
       for(int i=0; i<CLOUD_STEPS; i++){
         float layer = (float(i)+.5)/float(CLOUD_STEPS);
         float h = .0018+.006*layer;
-        vec2 disk = v/(R*(1.+h));
-        float z = sqrt(max(.0001,1.-dot(disk,disk)));
-        vec2 uv = (weather + (z-viewN.z)*vec2(4.,-9.))*.042;
-        vec2 cells = texture2D(noiseMap,uv+curl*.011+vec2(seconds*.00045,layer*.009)).rg;
-        float density = smoothstep(.43,.81,mist*.47+cells.x*.32+cells.y*.21+veil*.13);
-        float attenuation = exp(-density*(1.4-layer*.75)/(float(CLOUD_STEPS)*(.37+z)));
-        haze += trans*(1.-attenuation)*(.42+.58*layer);
-        trans *= attenuation;
+        float z = sqrt(max(.0001,1.-rho2/((1.+h)*(1.+h))));
+        vec2 sampleUV=baseUV+(z-viewN.z)*vec2(.168,-.378)+vec2(0.,layer*.009);
+        vec2 cells = texture2D(noiseMap,sampleUV).rg;
+        float density = smoothstep(.43,.81,baseDensity+dot(cells,vec2(.32,.21)));
+        opticalDepth += density*((1.4-layer*.75)/float(CLOUD_STEPS))/(.37+z);
+        trans = exp(-opticalDepth);
+        if(i<CLOUD_STEPS-1) intermediate += trans;
       }
+      #endif
+      haze = max(0.,(.42+.5*dw)+dw*intermediate-(1.-.5*dw)*trans);
     }
     vec3 water = vec3(.0008,.0035,.009);
     vec3 ground = water + land*vec3(.006,.016,.028);
     ground += vec3(1.84,.78,.19)*city*city*(.96-.48*mist)*(.5+.5*trans);
-    vec3 skylight = mix(vec3(.052,.17,.33),vec3(1.,.65,.36),gold*gold);
-    ground += haze*skylight*(.33+1.55*limb+1.6*hot);
-    ground += vec3(1.,.64,.26)*exp(-r*4.6)*pow(1.-viewN.z,3.)*.39*sunrise;
+    if (pass>0. || cityLock>0.) {
+      float gold = smoothstep(.32,1.,dot(viewN,sunDir));
+      vec3 skylight = mix(vec3(.052,.17,.33),vec3(1.,.65,.36),gold*gold);
+      ground += haze*skylight*(.33+1.55*limb+1.6*hot);
+    }
+    if (sunrise>0.) {
+      float grazing=1.-viewN.z;
+      ground += vec3(1.,.64,.26)*exp(-r*4.6)*(grazing*grazing*grazing)*.39*sunrise;
+    }
     ground += vec3(.14,.48,.77)*(mist*mist+.28*land)*(.062+exp(d*11.)*.54+hot*.77);
-    // A narrow sunlit ocean path and grazing highlights on upper clouds.
-    float reflection = light.x + .38*d*sunX/R;
-    float glint = exp(-abs(reflection)*9. + 5.*d)*pass*sunrise;
-    ground += vec3(.74,.34,.12) * glint * (.21+.64*mist+.26*veil) * (1.-.71*land);
-    ground += vec3(.09,.24,.42) * veil * pass * (.095+.23*exp(6.*d));
+    if (pass>0.) {
+      // A narrow sunlit ocean path and grazing highlights on upper clouds.
+      float sunX = min(sunTrack*aspect,R*.57);
+      float reflection = light.x + .38*d*sunX/R;
+      float glint = exp(-abs(reflection)*9. + 5.*d)*pass*sunrise;
+      ground += vec3(.74,.34,.12) * glint * (.21+.64*mist+.26*veil) * (1.-.71*land);
+      ground += vec3(.09,.24,.42) * veil * pass * (.095+.23*exp(6.*d));
+    }
     ground *= .34 + .66*smoothstep(-1.,-.58,screen.y);
     col = mix(col,ground,edge*exposure);
   }
-  float h = abs(d);
-  vec3 rim = vec3(.012,.13,.32)*exp(-h*13.) + vec3(.055,.48,.76)*exp(-h*71.);
-  rim += vec3(.42,1.03,1.14)*exp(-h*245.);
-  rim *= .33 + .58*exp(-abs(light.x)*.92) + hot;
-  // Blue at the limb and a thin amber layer along the terminator.
-  vec3 scattering = mix(vec3(.014,.16,.53),vec3(1.,.31,.089),min(1.,hot*1.55));
-  col += (rim + scattering*(.41*limb+.13*exp(-abs(d)*5.2)))*exposure;
-  if (cityLock>.0) {
+  #endif
+  if (exposure>0.) {
+    vec3 rim = vec3(.012,.13,.32)*exp(-h*13.) + vec3(.055,.48,.76)*exp(-h*71.);
+    rim += vec3(.42,1.03,1.14)*exp(-h*245.);
+    rim *= .33 + .58*exp(-abs(light.x)*.92) + hot;
+    // Blue at the limb and a thin amber layer along the terminator.
+    vec3 scattering = mix(vec3(.014,.16,.53),vec3(1.,.31,.089),min(1.,hot*1.55));
+    col += (rim + scattering*(.41*limb+.13*exp(-h*5.2)))*exposure;
+  }
+  if (region.y>.5 && cityLock>0.) {
     vec2 delta = p-ground;
     float spot = length(delta);
     float wave = fract(seconds*.42);
     float pulse = exp(-abs(spot-.095*wave)*310.)*(1.-wave);
-    pulse += exp(-abs(spot-.19*returnPhase)*240.)*(1.-returnPhase)*smoothstep(0.,.16,returnPhase);
+    if(returnPhase>0. && returnPhase<1.){
+      pulse += exp(-abs(spot-.19*returnPhase)*240.)*(1.-returnPhase)*smoothstep(0.,.16,returnPhase);
+    }
     col += cityLock*(vec3(1.,.57,.18)*(.75*exp(-spot*32.)+2.7*exp(-spot*166.))
       +vec3(.13,.85,1.)*pulse);
   }
-  float air = exp(-abs(d-.021)*155.) + .32*exp(-abs(d-.037)*211.);
-  col += vec3(.054,.21,.36)*air*pass*(.35+.65*hot);
-  // Blue limb scattering gives way to a warm solar disc and a thin lens streak.
-  vec3 dawn = vec3(1.,.43,.15)*exp(-r*7.)*.93 + vec3(.98,.72,.46)*exp(-r*21.)*2.;
-  dawn += vec3(1.,.91,.78)*2.4*(1.-smoothstep(.024,.03,r));
-  dawn += vec3(.89,.6,.32)*exp(-abs(light.y)*260.-abs(light.x)*3.8);
-  col += dawn * sunrise * (.04+.96*smoothstep(-.025,.004,d));
+  if (pass>0.) {
+    float air = exp(-abs(d-.021)*155.) + .32*exp(-abs(d-.037)*211.);
+    col += vec3(.054,.21,.36)*air*pass*(.35+.65*hot);
+  }
+  // Aurora seen edge-on. Anchor the folds to the rotating limb and
+  // keep the hot side clear so the sunrise stays legible.
+  #ifndef OPEN_SKY
+  if(pass>.01 && d>-.07 && d<.16){
+    float az = atan(v.x, v.y);
+    float arc = az*R*.37+seconds*.003+longitude*.43;
+    vec2 bands = texture2D(noiseMap,vec2(arc*.092,.39+seconds*.002)).rg;
+    float fold = .013 + .008*sin(arc*17.+seconds*.25)+.012*bands.x;
+    float curtain=exp(-abs(d-fold)*60.)*smoothstep(-.02,.02,d);
+    float rays=.28+.72*bands.y*bands.y;
+    col+=vec3(.015,.36,.277)*curtain*rays*pass*(1.-smoothstep(-.98,.05,screen.x));
+  }
+  #endif
+  if (sunrise>0.) {
+    // Blue limb scattering gives way to a warm solar disc and a thin lens streak.
+    float halo=exp(-r*7.);
+    vec3 dawn = vec3(1.,.43,.15)*halo*.93 + vec3(.98,.72,.46)*(halo*halo*halo)*2.;
+    dawn += vec3(1.,.91,.78)*2.4*(1.-smoothstep(.024,.03,r));
+    dawn += vec3(.89,.6,.32)*exp(-abs(light.y)*260.-abs(light.x)*3.8);
+    col += dawn * sunrise * (.04+.96*smoothstep(-.025,.004,d));
+  }
   col = mix(col, tint*dot(col, vec3(.22,.65,.13))*1.8,chapter*.55);
-  // Light mode lifts the sky toward dawn while retaining contrast for white type.
-  col += daylight * vec3(.014,.042,.082) * (.55+.45*screen.y) * (1.-edge);
-  col += daylight * vec3(.048,.02,.005) * exp(-abs(d)*1.6);
+  if (daylight>0.) {
+    // Light mode lifts the sky toward dawn while retaining contrast for white type.
+    col += daylight * vec3(.014,.042,.082) * (.55+.45*screen.y) * (1.-edge);
+    col += daylight * vec3(.048,.02,.005) * exp(-abs(d)*1.6);
+  }
   col *= 1. - .49*smoothstep(.86,1.47,length(screen));
   gl_FragColor = vec4(col,1.);
   #include <colorspace_fragment>
@@ -180,27 +330,71 @@ function makeNoise() {
 }
 
 export default function OrbitSky({project}:{project?:{index:number;accent:string}}){
-  const earth = useLoader(THREE.TextureLoader, "/orbit/earth.jpg");
+  const renderer = useThree(s=>s.gl);
+  const earth = useLoader(KTX2Loader, "/orbit/earth.ktx2", loader => {
+    // r187 resolves the matching Basis worker and WASM from the Three.js package.
+    loader.setWorkerLimit(1).detectSupport(renderer);
+  });
   const defines = useMemo(()=>({CLOUD_STEPS:isLowTier()?2:5}),[]);
   const noiseMap = useMemo(()=>makeNoise(),[]);
+  const cloudAtlas = useCloudAtlas(noiseMap);
   useEffect(()=>()=>noiseMap.dispose(),[noiseMap]);
   const {earthRef, progressRef, workIndexRef, expIndexRef, pointerRef} = useJourneyProgress();
   const calm = useMemo(()=>prefersReducedMotion(),[]);
   const uniforms = useMemo(()=>({
+    earthCenter:{value:new THREE.Vector2()},giant:{value:new THREE.Vector3()},axis:{value:0},
     ground:{value:new THREE.Vector2()},cityLock:{value:0},returnPhase:{value:0},
     tint:{value:new THREE.Color(project?.accent ?? "#ffffff")}, chapter:{value:project?1:0}, daylight:{value:0},
-    earth:{value:earth}, noiseMap:{value:noiseMap}, aspect:{value:1}, seconds:{value:0},
+    cloudAtlas:{value:cloudAtlas}, earth:{value:earth}, noiseMap:{value:noiseMap}, aspect:{value:1}, seconds:{value:0},
     pass:{value:0}, longitude:{value:0}, tilt:{value:0}, sunTrack:{value:.42}, altitude:{value:0},
     orbit:{value:0}, exposure:{value:1}, sunrise:{value:0}, flight:{value:0},
     arrival:{value:0}, bank:{value:0}, globe:{value:new THREE.Vector3()}, drift:{value:new THREE.Vector2()}
-  }),[earth,noiseMap,project]);
+  }),[earth,noiseMap,project,cloudAtlas]);
   const voyage = useRef({time:0, turns:0, follow:0, pitch:0, yaw:0});
   const start = useRef<number | null>(null);
-  const shader = useRef<THREE.ShaderMaterial>(null);
-  useFrame(({size,clock},dt)=>{
-    if(!shader.current) return;
-    const u = shader.current.uniforms;
-    const t = clock.elapsedTime;
+  const grid=useMemo(()=>new THREE.PlaneGeometry(2,2,32,16).toNonIndexed(),[]);
+  const sky=useRef<THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>>(null);
+  const night=useRef<THREE.Mesh>(null);
+  const clear=useRef<THREE.Mesh>(null);
+  const nightSky=useRef<THREE.Mesh>(null);
+  const returning=useRef<THREE.Group>(null);
+  const returnSky=useRef<THREE.Group>(null);
+  const materials=useMemo(()=>{
+    // Draw the sky at the far plane after opaque objects and before
+    // transparency. Hidden pixels fail the depth test before shading.
+    const params={uniforms,vertexShader:vertex,fragmentShader:fragment,depthWrite:false,depthTest:true};
+    const returnFragment=fragment.replace("/* RETURN_CLOUDS */",returnClouds(defines.CLOUD_STEPS));
+    // The loader warms every child in each of the two return groups.
+    // Keep their vertex coverage and uniforms shared across a reversal.
+    const variants=project ? [] : (["light","sunrise","beforeDawn"] as const).map(name=>{
+      const flags={...defines,RETURN_ORBIT:1,
+        ...(name!=="light" && {DARK_THEME:1}),
+        ...(name==="beforeDawn" && {BEFORE_DAWN:1})};
+      return {
+        name,
+        planet:new THREE.ShaderMaterial({...params,fragmentShader:returnFragment,defines:flags}),
+        space:new THREE.ShaderMaterial({...params,defines:{...flags,OPEN_SKY:1}})
+      };
+    });
+    return {
+      clear:new THREE.ShaderMaterial({...params,defines:{...defines,OPEN_SKY:1}}),
+      day:new THREE.ShaderMaterial({...params,defines}),
+      starlight:project ? null : new THREE.ShaderMaterial({...params,defines:{...defines,OPEN_SKY:1,NIGHT_SIDE:1}}),
+      variants,
+      dark:project ? null : new THREE.ShaderMaterial({...params,defines:{...defines,NIGHT_SIDE:1}})
+    };
+  },[uniforms,defines,project]);
+  useEffect(()=>()=>{
+    const {variants,...base}=materials;
+    for(const m of Object.values(base))m?.dispose();
+    for(const mode of variants){mode.planet.dispose();mode.space.dispose();}
+  },[materials]);
+  useEffect(()=>()=>grid.dispose(),[grid]);
+  useFrame(({size,clock},rawDt)=>{
+    const dt=project?rawDt:fx.delta;
+    if(!sky.current)return;
+    const u=sky.current.material.uniforms;
+    const t = project ? clock.elapsedTime : fx.time;
     const p = progressRef.current;
     if (start.current === null && !document.documentElement.dataset.loader) start.current = t;
     const intro = calm || !document.documentElement.dataset.intro || p>.01 ? 1 : smooth((t-(start.current??t))/1.65);
@@ -212,8 +406,10 @@ export default function OrbitSky({project}:{project?:{index:number;accent:string
     const next = smooth((p-.235)/.13);
     const ascent = smooth((p-.415)/.12);
     const home = smooth((p-.649)/.113);
-    const glide = calm ? 0 : aboutSpeed(p);
-    const signal = calm ? 0 : contactSpeed(p);
+    // sin(PI) leaves a positive residue after arrival. Clamp the exact
+    // end of the flight so the settled sky can omit the solar pass.
+    const glide = calm || p>=.746 ? 0 : aboutSpeed(p);
+    const signal = calm || p>=.947 ? 0 : contactSpeed(p);
     const end = smooth((p-.827)/.134);
     const hero = 1-lift;
     const earth = earthRef.current;
@@ -269,7 +465,19 @@ export default function OrbitSky({project}:{project?:{index:number;accent:string
     u.seconds.value = calm ? 0 : t;
     u.flight.value = calm ? 0 : hwBell(p)+.6*careerSpeed(p)+.67*skillsSpeed(p)+.46*glide+.48*signal;
     u.aspect.value = aspect;
+    // The eclipse sweeps past the lens, then recedes beyond the chapters.
+    const wide=smooth((aspect-.58)/.9);
     const drift = u.drift.value;
+    const scale = .149+.129*wide;
+    const distance = project ? .74 : 1+.74*lift-1.23*enter-.32*next+.18*ascent-.08*home+.37*end;
+    const cx = project ? -.86 : -.736-1.29*lift+.31*enter+2.57*next+.32*ascent-2.86*home+2.65*end;
+    const cy = project ? .24 : .65-.062*wide+.61*lift-.71*enter-.12*next+.41*ascent-.04*home-.44*end;
+    u.giant.value.set(cx*aspect + drift.x*.79+.038*Math.sin(u.seconds.value*.094)*auto,
+      cy+drift.y+.035*Math.sin(u.seconds.value*.162)*auto,scale*distance);
+    u.axis.value=.39+.039*Math.sin(u.seconds.value*.133)-.19*lift+.26*enter-.64*next+.39*home;
+    earth.giantX=u.giant.value.x;
+    earth.giantY=u.giant.value.y;
+    earth.giantRadius=scale*distance;
     drift.x = THREE.MathUtils.damp(drift.x,calm?0:ptr.x*.046,3,dt);
     drift.y = THREE.MathUtils.damp(drift.y,calm?0:ptr.y*.027,3,dt);
     const {x,y,z} = u.globe.value;
@@ -277,12 +485,29 @@ export default function OrbitSky({project}:{project?:{index:number;accent:string
     earth.centerX = x*c - y*s + drift.x*.55;
     earth.centerY = x*s + y*c + drift.y*.55;
     earth.radius = z;
+    u.earthCenter.value.set(earth.centerX,earth.centerY);
     // Invert the same spherical UV transform as the shader. Lock the
     // visible ground station to central Dhaka at each end of the last leg.
     const homeLock = smooth((p-.703)/.069)*(1-smooth((p-.81)/.045));
     const landing = smooth((p-.899)/.061);
     const lock = project ? 0 : homeLock+landing;
     u.cityLock.value = lock;
+    if(night.current && clear.current && nightSky.current && returning.current && returnSky.current){
+      const dark=pass===0 && lock===0 && u.sunrise.value===0;
+      // The solar pass is identically zero after leaving the opening
+      // orbit. Keep city lighting, cloud integration and dawn on return.
+      sky.current.visible=pass>0;
+      returning.current.visible=pass===0 && !dark;
+      nightSky.current.visible=dark;
+      clear.current.visible=pass>0;
+      returnSky.current.visible=returning.current.visible;
+      if(returning.current.visible){
+        const mode=u.daylight.value!==0 ? "light" : u.sunrise.value===0 ? "beforeDawn" : "sunrise";
+        for(const child of returning.current.children)child.visible=child.name===mode;
+        for(const child of returnSky.current.children)child.visible=child.name===mode;
+      }
+      night.current.visible=dark;
+    }
     u.returnPhase.value = smooth((p-.987)/.013);
     if (lock>0) {
       const dx = p<.87 ? -.696 : -.34*aspect/z;
@@ -308,10 +533,20 @@ export default function OrbitSky({project}:{project?:{index:number;accent:string
     earth.sunX = (earth.centerX + c*sx*k - s*rise)/aspect;
     earth.sunY = earth.centerY + s*sx*k + c*rise;
   }, -1);
-  return <mesh renderOrder={-100} frustumCulled={false}>
-    <planeGeometry args={[2,2]}/>
-    <shaderMaterial ref={shader} defines={defines} uniforms={uniforms} vertexShader={vertex} fragmentShader={fragment}
-      depthWrite={false} depthTest={false}/>
-  </mesh>;
+  return <>
+    <mesh ref={clear} geometry={grid} material={materials.clear} renderOrder={90} frustumCulled={false}/>
+    <mesh ref={sky} geometry={grid} material={materials.day} renderOrder={91} frustumCulled={false}/>
+    {materials.dark && <mesh name="night" ref={night} visible={false} material={materials.dark}
+      geometry={grid} renderOrder={91} frustumCulled={false}/>}
+    {materials.starlight && <mesh name="night-sky" ref={nightSky} visible={false} material={materials.starlight}
+      geometry={grid} renderOrder={90} frustumCulled={false}/>}
+    {!project && <group name="return-orbit" ref={returning} visible={false}>
+      {materials.variants.map(({name,planet})=><mesh key={name} name={name} material={planet}
+        geometry={grid} renderOrder={91} frustumCulled={false}/>)}
+    </group>}
+    {!project && <group name="return-sky" ref={returnSky} visible={false}>
+      {materials.variants.map(({name,space})=><mesh key={name} name={name} material={space}
+        geometry={grid} renderOrder={90} frustumCulled={false}/>)}
+    </group>}
+  </>;
 }
-

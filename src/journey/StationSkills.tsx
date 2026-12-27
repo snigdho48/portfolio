@@ -25,6 +25,7 @@ export default function StationSkills() {
     window.addEventListener("skill:select",select);
     return () => window.removeEventListener("skill:select",select);
   }, []);
+  useEffect(()=>{skillsFocus.area=index},[index]);
   const picker=useRef<HTMLDialogElement>(null);
   const group = groups[index];
   const project = projects.find(p => p.slug === group.project);

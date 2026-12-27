@@ -1,7 +1,10 @@
+import type { PortraitFrame } from "./aboutFlight";
 import * as THREE from "three";
 import { halfH, smooth, STATION_Z } from "./layout";
 import { stationScale } from "./portrait";
+import { relayAnchor } from "./screenAnchors";
 import { contactSpeed } from "./transitions";
+import { makeCurveSampler } from "./curveSampler";
 
 /** A signal leaves the About portrait and is picked up by the moving dish. */
 export function contactFlight(width: number, height: number) {
@@ -35,6 +38,7 @@ export function contactFlight(width: number, height: number) {
   const curve = new THREE.CatmullRomCurve3(points, false, "centripetal");
   curve.arcLengthDivisions = (points.length-1)*24;
   const leave = curve.getLengths()[arc*24]/curve.getLength();
+  const sampleTrail=makeCurveSampler(curve);
 
   // Progress on the small portrait arc and the long approach share a tangent.
   function travel(p: number) {
@@ -59,20 +63,16 @@ export function contactFlight(width: number, height: number) {
   }
 
   const source = { x: .6, y: .18, radius: .31*bend, offscreen: 0 };
-  let portrait: Element | null = null;
-  function measureSource() {
-    if (!portrait?.isConnected) portrait = document.querySelector(".portrait-orbit");
-    const rect = portrait?.getBoundingClientRect();
-    if (!rect?.width) return;
-    const centerY = rect.top + rect.height*.5;
-    // On a tall About page the portrait is above the viewport by launch.
-    // Let its last arc enter along the right edge instead of jumping back.
-    const offscreen = 1-smooth(centerY/(rect.height*.68));
-    source.offscreen = offscreen;
-    source.x = (2*rect.left+rect.width)/width-1;
-    source.y = 1-2*centerY/height;
-    source.radius = rect.width*1.12/height;
+  function measureSource(frame:PortraitFrame) {
+    if (!frame.width) return;
+    const centerY=(1-frame.y)*height*.5;
+    // A tall About page may already have scrolled past the portrait.
+    source.offscreen=1-smooth(centerY/(frame.width*.68));
+    source.x=frame.x;
+    source.y=frame.y;
+    source.radius=frame.width*1.12/height;
   }
+
   function launchPoint(v: THREE.Vector3, t: number, p: number) {
     // Continue along the tangent of the portrait rim, then blend into
     // the projected track. Both axes share the same smooth weighting.
@@ -92,8 +92,8 @@ export function contactFlight(width: number, height: number) {
   // ContactPortal writes the actual antenna tip after the satellite rotates.
   const receiver = destination.clone();
   const offset = new THREE.Vector3();
-  function prepare(p: number) {
-    if (p<.857) measureSource();
+  function prepare(p: number, frame:PortraitFrame) {
+    if (p<.857) measureSource(frame);
     offset.subVectors(receiver,destination).multiplyScalar(smooth((p-.907)/.04));
   }
   function receive(v: THREE.Vector3, t: number) {
@@ -102,6 +102,6 @@ export function contactFlight(width: number, height: number) {
   function tail(p: number) {
     return (leave+.036 + .29*contactSpeed(p))*(1-smooth((p-.94)/.023));
   }
-  return {curve, travel, steer, launchPoint, prepare, receive, receiver, tail};
+  return {curve, sampleTrail, travel, steer, launchPoint, prepare, receive, receiver, relay:relayAnchor, tail};
 }
 export type ContactFlight = ReturnType<typeof contactFlight>;
