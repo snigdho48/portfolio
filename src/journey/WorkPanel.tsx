@@ -1,4 +1,5 @@
 import { getSoftShadowTex } from "./softShadow";
+import { useGrain } from "./alloy";
 import { isCoarsePointer, isLowTier, prefersReducedMotion } from "@/utils/heroCapabilities";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fx } from "./scrollFx";
@@ -318,6 +319,7 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
   const { width: w, height: h, index } = data;
 
   const accent = chapters[data.slug].accent;
+  const grain = useGrain();
   const stageRef = useRef<THREE.Mesh>(null);
   const occluder = useRef<THREE.Mesh>(null);
   const geoms = useMemo(
@@ -615,7 +617,7 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
         <meshStandardMaterial onBeforeCompile={motion.compile} ref={reg("stage")} vertexColors metalness={.38} roughness={.35} transparent depthWrite={false}/>
       </mesh>
       <mesh geometry={geoms.frame} position-z={-.112}>
-        <meshStandardMaterial ref={reg("frame")} color="#9ab6c7" metalness={.79} roughness={.22} transparent depthWrite={false}/>
+        <meshStandardMaterial ref={reg("frame")} color="#b8cad8" metalness={.93} roughness={.36} roughnessMap={grain} transparent depthWrite={false}/>
       </mesh>
       <mesh geometry={geoms.rim} position-z={-.029}>
         <meshBasicMaterial ref={reg("rim")} color={accent} transparent depthWrite={false}/>
@@ -627,8 +629,8 @@ export default function WorkPanel({ data }: { data: WorkPanelDatum }) {
         <meshBasicMaterial ref={reg("screen")} map={map ?? glow} color="#ffffff" toneMapped={false} transparent depthWrite={false} alphaTest={0.01} onBeforeCompile={dofCompile} />
       </mesh>
       <mesh geometry={geoms.screen} position-z={.005}>
-        <meshPhysicalMaterial ref={reg("glass")} color="#a3c8e1" metalness={.83} clearcoat={1} clearcoatRoughness={.14}
-          roughness={.16} envMapIntensity={1.45} transparent opacity={.083} depthWrite={false}/>
+        <meshPhysicalMaterial ref={reg("glass")} color="#1d3747" metalness={0} ior={1.52} clearcoat={.68} clearcoatRoughness={.09}
+          roughness={.14} envMapIntensity={1.2} transparent opacity={.083} depthWrite={false}/>
       </mesh>
       {/* inner vignette + top-edge glass highlight (no flat veil) */}
       <mesh geometry={geoms.screen} position={[0, 0, 0.008]}>

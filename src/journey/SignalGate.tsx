@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { machineUV, useGrain } from "./alloy";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -55,8 +56,8 @@ function rotor(inner:boolean){
       box(.35,.102,.13,0,-.504,.196,"#c2b492");
     }
   }
-  // Reflections use normals. No UV seams are needed on untextured metal
-  // or light strips. Retain every triangle, hard edge and colour boundary.
+  // Project the machining pattern after welding the hard edges. The
+  // emissive inlays don't need texture coordinates.
   const indexed=(pieces:THREE.BufferGeometry[])=>{
     const raw=mergeGeometries(pieces);
     raw.deleteAttribute("uv");
@@ -65,10 +66,12 @@ function rotor(inner:boolean){
     return mesh;
   };
   const metal=indexed(parts),lights=indexed(strips);
+  machineUV(metal);
   for(const piece of [...parts,...strips])piece.dispose();
   return {metal,lights,repeats};
 }
 function Rotor({inner=false}:{inner?:boolean}){
+  const grain=useGrain();
   const {metal,lights,repeats}=useMemo(()=>rotor(inner),[inner]);
   const assembly=useRef<THREE.Group>(null);
   useLayoutEffect(()=>{
@@ -83,7 +86,7 @@ function Rotor({inner=false}:{inner?:boolean}){
   useEffect(()=>()=>{metal.dispose();lights.dispose()},[metal,lights]);
   return <group ref={assembly}>
     <instancedMesh args={[metal,undefined,repeats]} raycast={()=>null}>
-      <meshStandardMaterial vertexColors roughness={.29} metalness={.82} envMapIntensity={1.6}/>
+      <meshStandardMaterial vertexColors roughness={.39} roughnessMap={grain} metalness={.91} envMapIntensity={1.09}/>
     </instancedMesh>
     <instancedMesh args={[lights,undefined,repeats]} raycast={()=>null}>
       <meshBasicMaterial vertexColors toneMapped={false} fog={false}/>

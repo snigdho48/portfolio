@@ -1,4 +1,5 @@
 import { fx } from "./scrollFx";
+import { useGrain } from "./alloy";
 import { useFrame } from "@react-three/fiber";
 import { useMemo,useRef,type RefObject } from "react";
 import * as THREE from "three";
@@ -12,9 +13,9 @@ import { useJourneyProgress } from "./JourneyProgressContext";
 import { prefersReducedMotion } from "@/utils/heroCapabilities";
 import StationGroup from "./StationGroup";
 
-const silver={color:"#cfdfeb",roughness:.32,metalness:.83,envMapIntensity:1.16};
-const gold={...silver,color:"#ffba63",emissive:"#69320c",envMapIntensity:.65,roughness:.49};
-const carbon={...silver,color:"#334456",roughness:.46};
+const silver={color:"#d3dee7",roughness:.29,metalness:.95,envMapIntensity:1.12};
+const gold={...silver,color:"#ffcc7e",metalness:.97,envMapIntensity:1.04,roughness:.24};
+const carbon={color:"#1b2c3a",metalness:.08,roughness:.55};
 
 function ArrayWing({side,solar}:{side:number;solar:THREE.Texture}){
   return <group position-x={side*1.26} rotation-x={-.28}>
@@ -29,13 +30,14 @@ function ArrayWing({side,solar}:{side:number;solar:THREE.Texture}){
 }
 
 function Antenna({tip}:{tip:RefObject<THREE.Mesh | null>}){
+  const grain=useGrain();
   const dish=useMemo(()=>Array.from({length:18},(_,i)=>{
     const r=i/17;
     return new THREE.Vector2(.6*r,.26*r*r);
   }),[]);
   return <group rotation={[.9,0,-.29]} position={[.03,.36,.42]}>
-    <mesh><latheGeometry args={[dish,56]}/><meshStandardMaterial {...silver} side={THREE.DoubleSide}/></mesh>
-    <mesh rotation-x={Math.PI/2} position-y={.26}><torusGeometry args={[.6,.021,8,56]}/><meshBasicMaterial color="#beeaff"/></mesh>
+    <mesh><latheGeometry args={[dish,56]}/><meshStandardMaterial {...silver} roughnessMap={grain} roughness={.43} side={THREE.DoubleSide}/></mesh>
+    <mesh rotation-x={Math.PI/2} position-y={.26}><torusGeometry args={[.6,.021,8,56]}/><meshStandardMaterial {...silver} roughness={.17}/></mesh>
     <RigidParts>
       {[0,1,2].map(i=><group key={i} rotation-y={i*Math.PI*2/3}>
         <mesh position={[.29,.45,0]} rotation-z={1.01}>

@@ -2,7 +2,8 @@ import Optics from "./Optics";
 import { careerFlight } from "./careerFlight";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
-import { makeEnvTexture } from "./env";
+import { installEnvironment } from "./env";
+import { Grain, makeGrain } from "./alloy";
 import { warmJourney } from "./warmJourney";
 
 /** Procedural reflection environment for the glass / metal materials. */
@@ -16,20 +17,17 @@ function Env({direct}:{direct:boolean}) {
     // Strict Mode can dispose the first mount before its programs finish
     // linking. Only queue GPU work for the mount that survives this commit.
     let active = true;
-    let texture: ReturnType<typeof makeEnvTexture> | undefined;
+    let release: ReturnType<typeof installEnvironment> | undefined;
     queueMicrotask(() => {
       if (!active) return;
-      texture = makeEnvTexture(gl);
-      scene.environment = texture;
-      scene.environmentIntensity = 1;
+      release = installEnvironment(gl,scene);
       warm.current=warmJourney(gl,scene,camera,direct);
     });
     return () => {
       active = false;
       warm.current?.dispose();
       warm.current=null;
-      if (scene.environment === texture) scene.environment = null;
-      texture?.dispose();
+      release?.();
     };
   }, [gl, scene, camera, direct]);
   return null;
@@ -60,8 +58,10 @@ export default function JourneyScene() {
   const size = useThree(s=>s.size);
   const crossing = useMemo(()=>careerFlight(size.width,size.height),[size.width,size.height]);
   const [low] = useState(isLowTier);
+  const grain = useMemo(()=>makeGrain(),[]);
+  useEffect(()=>()=>grain.dispose(),[grain]);
   return (
-    <>
+    <Grain.Provider value={grain}>
       <color attach="background" args={["#0a0c0f"]} />
       <fog attach="fog" args={["#080b0e", 12, 52]} />
 
@@ -84,6 +84,6 @@ export default function JourneyScene() {
       <SignalPortrait frame={crossing.about.frame} />
 
       {!low && <Optics/>}
-    </>
+    </Grain.Provider>
   );
 }

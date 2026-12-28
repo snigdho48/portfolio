@@ -59,20 +59,20 @@ export function RigidParts({children}:{children:ReactNode}){
 export function SolarGlass({solar}:{solar:THREE.Texture}){
   return <mesh>
     <boxGeometry args={[1.098,1.308,.103]}/>
-    <meshPhysicalMaterial name="solar" map={solar} metalness={.32} roughness={.45} clearcoat={.17}
-      clearcoatRoughness={.38} envMapIntensity={.47} emissive="#030815"/>
+    <meshPhysicalMaterial name="solar" map={solar} metalness={.08} roughness={.37} ior={1.48}
+      clearcoat={.82} clearcoatRoughness={.16} envMapIntensity={.68}/>
   </mesh>;
 }
 
-const casing={name:"casing",color:"#a4b2bb",roughness:.34,metalness:.86};
+const casing={name:"casing",color:"#b5c3cc",roughness:.32,metalness:.94};
 export function Avionics(){
   const foil=useSurface("foil");
   const box=useMemo(()=>new RoundedBoxGeometry(1.035,1.05,.91,3,.052),[]);
   useEffect(()=>()=>box.dispose(),[box]);
   return <>
     <mesh geometry={box}>
-      <meshStandardMaterial color="#d99942" metalness={.79} roughness={.38}
-        bumpMap={foil} bumpScale={.21} envMapIntensity={1.25}/>
+      <meshStandardMaterial color="#ffba58" metalness={.92} roughness={.63} roughnessMap={foil}
+        bumpMap={foil} bumpScale={.16} envMapIntensity={1.15}/>
     </mesh>
     {[-1,1].map(i=><group key={i}>
       <mesh position={[.459*i,0,.46]}>
@@ -85,10 +85,11 @@ export function Avionics(){
         <boxGeometry args={[.18,.19,.08]}/><meshStandardMaterial {...casing}/>
       </mesh>
       <mesh position={[i*.32,.125,.536]} rotation-x={Math.PI/2}>
-        <cylinderGeometry args={[.068,.074,.09,24]}/><meshStandardMaterial name="lens" color="#0a1931" metalness={.58} roughness={.13}/>
+        <cylinderGeometry args={[.068,.074,.09,24]}/><meshPhysicalMaterial name="lens" color="#081b30"
+          metalness={0} ior={1.52} roughness={.12} clearcoat={1} clearcoatRoughness={.07}/>
       </mesh>
       {[-.4,-.07,.33].map(y=><mesh key={y} position={[i*.459,y,.477]} rotation-x={Math.PI/2}>
-        <cylinderGeometry args={[.019,.019,.016,6]}/><meshStandardMaterial name="fastener" color="#25384d"/>
+        <cylinderGeometry args={[.019,.019,.016,6]}/><meshStandardMaterial name="fastener" color="#475464" metalness={.9} roughness={.27}/>
       </mesh>)}
     </group>)}
     <mesh position={[0,-.595,0]}><boxGeometry args={[.77,.045,.68]}/><meshStandardMaterial color="#263b4d" metalness={.6}/></mesh>

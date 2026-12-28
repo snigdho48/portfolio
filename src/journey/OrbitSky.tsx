@@ -1,4 +1,5 @@
 import { useCloudAtlas } from "./cloudAtlas";
+import { atmosphereScale, atmosphereShader, makeAtmosphere } from "./atmosphere";
 import { eclipseShader } from "./eclipse";
 import { fx } from "./scrollFx";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
@@ -104,8 +105,8 @@ function returnClouds(count:number){
 
 const fragment = `
 ${coordinates}
-// Compile away the entire atmospheric integration on the night side.
-// The CPU selects this variant only when all three multipliers are zero.
+// The low-altitude solar pass ends after launch. The night side
+// keeps the blue atmosphere even when the solar disc is hidden.
 #if defined(NIGHT_SIDE) || defined(RETURN_ORBIT)
   #define pass 0.0
 #endif
@@ -116,6 +117,8 @@ ${coordinates}
 #endif
 #ifdef NIGHT_SIDE
   #define cityLock 0.0
+#endif
+#if defined(NIGHT_SIDE) || defined(BEFORE_DAWN)
   #define sunrise 0.0
 #endif
 #if defined(RETURN_ORBIT) || defined(NIGHT_SIDE)
@@ -125,6 +128,7 @@ ${coordinates}
 #endif
 uniform sampler2D earth, noiseMap;
 ${eclipseShader}
+${atmosphereShader}
 uniform sampler2D cloudAtlas;
 float cloud(vec2 q) { return texture2D(cloudAtlas,q*.128).r; }
 
@@ -144,7 +148,7 @@ void main(){
   float R = globe.z;
   float d = length(v) - R;
   #if defined(OPEN_SKY) && (defined(RETURN_ORBIT) || defined(NIGHT_SIDE))
-    // No terrain or atmosphere on this tile. Only light mode needs
+    // No terrain on this tile. Only light mode needs
     // the antialiased edge in the final colour adjustment.
     float edge = 0.;
     if(daylight>0.){
@@ -155,17 +159,8 @@ void main(){
     float px = max(fwidth(d),.0002);
     float edge = 1. - smoothstep(-px,px,d);
   #endif
-  #ifdef BEFORE_DAWN
-  float r = 0.;
-  #else
   float r = sunrise > 0. ? length(light) : 0.;
-  #endif
-  // Keep the zero-valued uniform in the rim calculation. Folding hot
-  // into a literal changes rounding in a few HDR pixels on Intel.
   float hot = exp(-r*2.6)*sunrise;
-  #ifdef BEFORE_DAWN
-    #define sunrise 0.0
-  #endif
   mat2 spin = mat2(polar.x,polar.y,-polar.y,polar.x);
 
   // Multiple heights through a thin moving shell. Each sample has a
@@ -262,14 +257,7 @@ void main(){
     col = mix(col,ground,edge*exposure);
   }
   #endif
-  if (exposure>0.) {
-    vec3 rim = vec3(.012,.13,.32)*exp(-h*13.) + vec3(.055,.48,.76)*exp(-h*71.);
-    rim += vec3(.42,1.03,1.14)*exp(-h*245.);
-    rim *= .33 + .58*exp(-abs(light.x)*.92) + hot;
-    // Blue at the limb and a thin amber layer along the terminator.
-    vec3 scattering = mix(vec3(.014,.16,.53),vec3(1.,.31,.089),min(1.,hot*1.55));
-    col += (rim + scattering*(.41*limb+.13*exp(-h*5.2)))*exposure;
-  }
+  if (exposure>0.) col = throughAir(col, d, hot);
   if (region.y>.5 && cityLock>0.) {
     vec2 delta = p-ground;
     float spot = length(delta);
@@ -302,9 +290,11 @@ void main(){
     // Blue limb scattering gives way to a warm solar disc and a thin lens streak.
     float halo=exp(-r*7.);
     vec3 dawn = vec3(1.,.43,.15)*halo*.93 + vec3(.98,.72,.46)*(halo*halo*halo)*2.;
-    dawn += vec3(1.,.91,.78)*2.4*(1.-smoothstep(.024,.03,r));
     dawn += vec3(.89,.6,.32)*exp(-abs(light.y)*260.-abs(light.x)*3.8);
-    col += dawn * sunrise * (.04+.96*smoothstep(-.025,.004,d));
+    // The lens can bloom across the horizon. The solar disc itself
+    // disappears behind the same antialiased edge as the terrain.
+    float disc = (1.-edge)*(1.-smoothstep(.024,.03,r));
+    col += sunrise*(dawn*(.04+.96*smoothstep(-.025,.004,d)) + vec3(1.,.91,.78)*2.4*disc);
   }
   col = mix(col, tint*dot(col, vec3(.22,.65,.13))*1.8,chapter*.55);
   if (daylight>0.) {
@@ -337,6 +327,8 @@ export default function OrbitSky({project}:{project?:{index:number;accent:string
   });
   const defines = useMemo(()=>({CLOUD_STEPS:isLowTier()?2:5}),[]);
   const noiseMap = useMemo(()=>makeNoise(),[]);
+  const atmosphere = useMemo(()=>makeAtmosphere(),[]);
+  useEffect(()=>()=>atmosphere.dispose(),[atmosphere]);
   const cloudAtlas = useCloudAtlas(noiseMap);
   useEffect(()=>()=>noiseMap.dispose(),[noiseMap]);
   const {earthRef, progressRef, workIndexRef, expIndexRef, pointerRef} = useJourneyProgress();
@@ -344,12 +336,13 @@ export default function OrbitSky({project}:{project?:{index:number;accent:string
   const uniforms = useMemo(()=>({
     earthCenter:{value:new THREE.Vector2()},giant:{value:new THREE.Vector3()},axis:{value:0},
     ground:{value:new THREE.Vector2()},cityLock:{value:0},returnPhase:{value:0},
+    atmosphere:{value:atmosphere},airScale:{value:1},
     tint:{value:new THREE.Color(project?.accent ?? "#ffffff")}, chapter:{value:project?1:0}, daylight:{value:0},
     cloudAtlas:{value:cloudAtlas}, earth:{value:earth}, noiseMap:{value:noiseMap}, aspect:{value:1}, seconds:{value:0},
     pass:{value:0}, longitude:{value:0}, tilt:{value:0}, sunTrack:{value:.42}, altitude:{value:0},
     orbit:{value:0}, exposure:{value:1}, sunrise:{value:0}, flight:{value:0},
     arrival:{value:0}, bank:{value:0}, globe:{value:new THREE.Vector3()}, drift:{value:new THREE.Vector2()}
-  }),[earth,noiseMap,project,cloudAtlas]);
+  }),[earth,noiseMap,project,cloudAtlas,atmosphere]);
   const voyage = useRef({time:0, turns:0, follow:0, pitch:0, yaw:0});
   const start = useRef<number | null>(null);
   const grid=useMemo(()=>new THREE.PlaneGeometry(2,2,32,16).toNonIndexed(),[]);
@@ -481,6 +474,7 @@ export default function OrbitSky({project}:{project?:{index:number;accent:string
     drift.x = THREE.MathUtils.damp(drift.x,calm?0:ptr.x*.046,3,dt);
     drift.y = THREE.MathUtils.damp(drift.y,calm?0:ptr.y*.027,3,dt);
     const {x,y,z} = u.globe.value;
+    u.airScale.value = atmosphereScale(z);
     const c = Math.cos(u.bank.value), s = Math.sin(u.bank.value);
     earth.centerX = x*c - y*s + drift.x*.55;
     earth.centerY = x*s + y*c + drift.y*.55;

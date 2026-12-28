@@ -2,6 +2,7 @@ import type { PortraitFrame } from "./aboutFlight";
 import { portraitAnchor } from "./screenAnchors";
 import { stationActive } from "./stationVisibility";
 import { fx } from "./scrollFx";
+import { directBRDF } from "./alloy";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
@@ -12,6 +13,7 @@ import { prefersReducedMotion } from "@/utils/heroCapabilities";
 // One indexed quad, instanced over a sampled depth field of the original
 // portrait. Adjacent tiles recover the original UVs when locked together.
 const vertexShader = `
+${directBRDF}
 attribute vec4 tile;
 uniform vec2 centre, extent, tilt;
 uniform float gather, release;
@@ -47,7 +49,12 @@ void main(){
   float a=drift*(2.4+seed*2.2)*(release>0.?-1.:1.);
   mat2 turn=mat2(cos(a),sin(a),-sin(a),cos(a));
   float b=drift*(seed*18.+4.);
-  glint=pow(abs(cos(b+xy.y*2.)),8.);
+  // Shade only tumbling metal backs. Once the tiles dock the portrait
+  // still uses its original, unlit pixels and takes the early return above.
+  vec3 N=vec3(turn*vec2(-sin(b),0.),cos(b));
+  if(N.z<0.) N=-N;
+  vec3 L=normalize(vec3(-.43-xy.x*.34,.58-xy.y*.34,1.));
+  glint=min(1.3,directSurface(vec3(.72),.92,.46,N,L).g*.82);
   vec2 shard=vec2(offset.x*cos(b),offset.y);
   vec2 target=turn*(xy*(1.+.93*drift)+vec2(.28*drift,0.));
   target+=turn*shard*mix(1.018,.55,drift)*smoothstep(0.,.19,1.-drift);

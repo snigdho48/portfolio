@@ -1,4 +1,5 @@
 import { fx } from "./scrollFx";
+import { directBRDF } from "./alloy";
 import { useFrame } from "@react-three/fiber";
 import { useMemo, useRef, type RefObject } from "react";
 import * as THREE from "three";
@@ -15,6 +16,7 @@ void main(){
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
 }`;
 const fragment = `
+${directBRDF}
 varying vec2 p;
 uniform float opening;
 void main() {
@@ -24,8 +26,11 @@ void main() {
   float blade = fract((theta + radius * (.83 - .29 * opening)) / sector);
   float edge = radius * cos((blade - .5) * sector) - mix(.41,1.02,opening);
   if (edge < 0.) discard;
-  float fresnel = .5 + .5 * cos(theta * 2. - radius);
-  vec3 metal = mix(vec3(.013,.039,.058),vec3(.19,.34,.38),fresnel);
+  vec2 radial = p / max(radius,.001);
+  vec2 tangent = vec2(-radial.y,radial.x);
+  vec3 N = normalize(vec3(tangent*(.12+.42*blade)+radial*(radius-.72)*.6,1.));
+  vec3 alloy = vec3(.14,.28,.34);
+  vec3 metal = .28*alloy + directSurface(alloy,.86,.46-.09*blade,N,normalize(vec3(-.65,.84,1.)))*1.45;
   metal *= (.28 + .72 * blade) * smoothstep(0.,.12,blade);
   metal += vec3(.28,.51,.56) * smoothstep(.968,1.,blade);
   metal += vec3(.08,.97,.87) * exp(-edge * 48.);

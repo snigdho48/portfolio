@@ -5,7 +5,7 @@ import * as THREE from "three";
  * near-black) baked once with PMREM. Gives glass and metal something to
  * reflect without shipping an HDR file.
  */
-export function makeEnvTexture(gl: THREE.WebGLRenderer): THREE.Texture {
+export function installEnvironment(gl: THREE.WebGLRenderer, world: THREE.Scene) {
   const pm = new THREE.PMREMGenerator(gl);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#04080a");
@@ -33,5 +33,24 @@ export function makeEnvTexture(gl: THREE.WebGLRenderer): THREE.Texture {
     }
   });
   pm.dispose();
-  return rt.texture;
+  const previous = world.environment;
+  world.environment = rt.texture;
+  // With only scene.environment Three uses scene.environmentIntensity.
+  // Explicitly bind the shared PMREM where a finish has its own gain.
+  const tuned = new Set<THREE.MeshStandardMaterial>();
+  world.traverse(node => {
+    if (!(node instanceof THREE.Mesh)) return;
+    const material = node.material;
+    if (material instanceof THREE.MeshStandardMaterial && !material.envMap && material.envMapIntensity !== 1) {
+      material.envMap = rt.texture;
+      tuned.add(material);
+    }
+  });
+  return () => {
+    if (world.environment === rt.texture) world.environment = previous;
+    for (const material of tuned) {
+      if (material.envMap === rt.texture) material.envMap = null;
+    }
+    rt.dispose();
+  };
 }

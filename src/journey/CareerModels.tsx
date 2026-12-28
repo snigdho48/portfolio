@@ -1,4 +1,5 @@
 import { fx } from "./scrollFx";
+import { useGrain } from "./alloy";
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
@@ -14,15 +15,18 @@ import { ROTATE_MODEL_EVENT } from "./expScroll";
 type XYZ = [number, number, number];
 type Finish = "titanium" | "graphite" | "panel" | "ice" | "mint" | "blue" | "ink";
 const finishes = {
-  titanium: {color:"#b8d3dc",metalness:.84,roughness:.28},
-  graphite: {color:"#263e4c",metalness:.68,roughness:.32},
-  panel: {color:"#072432",metalness:.46,roughness:.18},
+  titanium: {color:"#c8d5dc",metalness:.94,roughness:.41,envMapIntensity:.89},
+  graphite: {color:"#213540",metalness:.22,roughness:.48,envMapIntensity:.78},
 };
 const lights = { mint:"#4cf3d2", ice:"#c4faff", blue:"#44b7ec", ink:"#0b2c39" };
 
 function FinishMaterial({kind}:{kind:Finish}) {
-  if (kind === "titanium" || kind === "graphite" || kind === "panel")
-    return <meshStandardMaterial {...finishes[kind]} envMapIntensity={1.7}/>;
+  const grain = useGrain();
+  if (kind === "panel")
+    return <meshPhysicalMaterial color="#08202c" metalness={0} roughness={.22} ior={1.5}
+      clearcoat={.72} clearcoatRoughness={.16} envMapIntensity={.72}/>;
+  if (kind === "titanium" || kind === "graphite")
+    return <meshStandardMaterial {...finishes[kind]} roughnessMap={grain}/>;
   return <meshBasicMaterial color={lights[kind]} toneMapped={false}/>;
 }
 
@@ -99,7 +103,7 @@ function Machining({pins=false}:{pins?:boolean}){
     return result;
   },[pins]);
   return <mesh geometry={geo}>
-    <meshStandardMaterial color={pins?"#ffc570":"#07202a"} roughness={.31} metalness={.72}/>
+    <meshStandardMaterial color={pins?"#ffcc82":"#07202a"} roughness={pins ? .22 : .51} metalness={pins ? .97 : .19}/>
   </mesh>;
 }
 

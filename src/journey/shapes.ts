@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { machineUV } from "./alloy";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 
 function rrPath(shape: THREE.Shape | THREE.Path, w: number, h: number, r: number, ccw = true) {
@@ -115,5 +116,6 @@ export function monitorFrame(width:number,height:number){
   const mesh=new THREE.BufferGeometry();
   mesh.setAttribute("position",new THREE.Float32BufferAttribute(points,3));
   mesh.setAttribute("normal",new THREE.Float32BufferAttribute(normals,3));
+  machineUV(mesh);
   return mesh;
 }

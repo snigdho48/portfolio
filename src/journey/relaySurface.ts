@@ -22,17 +22,18 @@ function surface(type:"foil"|"solar"){
       g.lineTo(x+d*rand(),y+d);g.fill();
     }
   } else {
-    g.fillStyle="#698397";g.fillRect(0,0,512,512);
+    g.fillStyle="#95adbd";g.fillRect(0,0,512,512);
     for(let j=0;j<8;j++)for(let i=0;i<6;i++){
       const x=i*512/6+1,y=j*64+1;
       const grad=g.createLinearGradient(x,y,x+76,y+64);
-      grad.addColorStop(0,rand()>.5?"#193479":"#10295c");
-      grad.addColorStop(1,"#070f2f");
+      grad.addColorStop(0,rand()>.5?"#244997":"#183777");
+      grad.addColorStop(.52,"#0d2052");
+      grad.addColorStop(1,"#080f2a");
       g.fillStyle=grad;g.beginPath();g.roundRect(x,y,83,62,5);g.fill();
-      g.fillStyle="#5786cf75";
-      for(let k=0;k<13;k++)g.fillRect(x+3,y+4+k*4.4,77,.8);
-      g.fillStyle="#c7dafa99";
-      for(const k of [21,60])g.fillRect(x+k,y,1,62);
+      g.fillStyle="#93b7f26b";
+      for(let k=0;k<13;k++)g.fillRect(x+3,y+4+k*4.4,77,.75);
+      g.fillStyle="#dae8f4b5";
+      for(const k of [21,60])g.fillRect(x+k,y,1.25,62);
     }
   }
   const tex=new THREE.CanvasTexture(c);

@@ -1,6 +1,7 @@
 import { fx } from "./scrollFx";
 import { useFrame, useThree } from "@react-three/fiber";
-import { useMemo, useRef, type RefObject } from "react";
+import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { useGrain } from "./alloy";
 import { departure, chase, trailEnd } from "./departure";
 import type { CareerFlight } from "./careerFlight";
 import LightTrail from "./LightTrail";
@@ -37,44 +38,45 @@ function buildWord() {
 }
 const word = buildWord();
 
-const metalVertex = `
-varying vec3 vNormalView;
-varying vec3 vPosition;
-void main() {
-  vNormalView = normalize(normalMatrix * normal);
-  vPosition = position;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
-}`;
+// The travelling softbox is additional incident radiance. Three's physical
+// lighting model applies the same BRDF as the prefiltered environment and
+// directional lights, including at the bevels during the camera dive.
+function signatureMetal(grain: THREE.Texture | null, offset: number, time: THREE.Uniform<number>, sweep: THREE.Uniform<number>) {
+  const metal = new THREE.MeshStandardMaterial({
+    color:"#e6f3fa", metalness:.96, roughness:.34, roughnessMap:grain,
+    envMapIntensity:.105, fog:false
+  });
+  metal.onBeforeCompile = shader => {
+    shader.uniforms.uTime = time;
+    shader.uniforms.uSweep = sweep;
+    shader.uniforms.uOffset = {value:offset};
+    shader.vertexShader = "varying vec3 vAlloy;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\n vAlloy = mat3(modelMatrix)*position / length(modelMatrix[0].xyz);"
+    );
+    shader.fragmentShader = /* glsl */ `
+      uniform float uTime, uOffset, uSweep;
+      varying vec3 vAlloy;
+    ` + shader.fragmentShader.replace("#include <lights_fragment_maps>", /* glsl */ `
+      #include <lights_fragment_maps>
+      vec3 bounce = reflect(-geometryViewDir, geometryNormal);
+      float x = vAlloy.x + uOffset;
+      float y = vAlloy.y + .41*(bounce.y-.34) + .042*sin(1.26*x+uTime*.32);
+      float facing = smoothstep(-.18,.76,bounce.z);
+      float blur = material.roughness;
+      float key = smoothstep(-.19-blur*.48,.33+blur*.31,y);
+      float horizon = exp(-abs(y+.47)/(.035+.27*blur));
+      float travel = exp(-abs(x - uSweep + y*.37 + .33*bounce.x)*5.);
+      vec3 panel = mix(vec3(.027,.064,.092),vec3(1.12,1.16,1.19),key);
+      panel += mix(vec3(.18,.57,.89),vec3(.8,.49,.24),smoothstep(-1.,3.,x))*horizon;
+      panel += vec3(.38,.72,.86)*travel;
+      float edge = exp(-abs(bounce.z-.24)*6.);
+      radiance += panel*facing + vec3(.49,1.04,1.17)*edge;
+    `);
+  };
+  return metal;
+}
 
-const metalFragment = `
-varying vec3 vNormalView;
-varying vec3 vPosition;
-uniform float seconds;
-uniform float sweep;
-uniform float offset;
-void main() {
-  vec3 n = normalize(vNormalView);
-  float x = vPosition.x + offset;
-  float y = vPosition.y + n.y * .55 + .055 * sin(x * 1.23 + seconds * .32);
-  // Reflections from two broad softboxes and a cold strip low on the horizon.
-  float finish = .32 + .52 * smoothstep(-.23,.38,y);
-  finish += .39 * exp(-abs(y + .48)*7.2);
-  finish += .12 * exp(-abs(y - .23)*8.);
-  finish += pow(max(0., cos(x*2.7 - y * 1.8 + seconds*.34)), 6.) * .13;
-  float rim = 1.-abs(n.z);
-  vec3 metal = mix(vec3(.022,.059,.082),vec3(.94,.99,1.),finish);
-  metal += mix(vec3(.01,.17,.26),vec3(.49,.24,.075),smoothstep(-1.,3.,x))*exp(-abs(y+.51)*16.);
-  metal *= 1. - .82 * smoothstep(.04,.76,rim);
-  metal += vec3(.56,.93,1.) * pow(max(0.,dot(n,normalize(vec3(-.55,.54,.7)))),12.);
-  metal += vec3(.015,.44,.56)*pow(rim,2.)*(.45+.35*sin(12.*y));
-  metal += vec3(.56,.95,1.) * exp(-abs(rim-.22)*22.);
-  float stripe = exp(-abs(x - sweep + y*.32)*6.);
-  vec3 sheen = max(vec3(.0),metal + stripe*vec3(.25,.62,.62));
-  gl_FragColor = vec4(pow(sheen,vec3(1.8)),1.);
-  #include <colorspace_fragment>
-}`;
-
-function Lens({ hover }: { hover: RefObject<boolean> }) {
+function Lens({ hover, metal }: { hover: RefObject<boolean>; metal: THREE.MeshStandardMaterial }) {
   const glow = useRef<THREE.SpriteMaterial>(null);
   const {progressRef} = useJourneyProgress();
   useFrame(()=>{
@@ -104,14 +106,11 @@ function Lens({ hover }: { hover: RefObject<boolean> }) {
   },[]);
   return <group>
     <Aperture hover={hover}/>
-    <mesh geometry={sleeve}>
-      <shaderMaterial vertexShader={metalVertex} fragmentShader={metalFragment}
-        uniforms={{seconds:{value:0}, sweep:{value:-7}, offset:{value:word.lensX}}}/>
-    </mesh>
+    <mesh geometry={sleeve} material={metal}/>
     <lineSegments geometry={spokes}><lineBasicMaterial color="#b4fff9"/></lineSegments>
     <mesh rotation={[Math.PI/2,0,0]} position={[0,0,-.31]}>
       <cylinderGeometry args={[.405,.405,.804,96,1,true]}/>
-      <meshBasicMaterial color="#08191e" side={THREE.DoubleSide}/>
+      <meshStandardMaterial color="#112530" metalness={.64} roughness={.44} side={THREE.DoubleSide}/>
     </mesh>
     {Array.from({length:10},(_,i)=>
       <mesh key={i} position={[0,0,.092 - i*.086]}>
@@ -135,10 +134,20 @@ export default function Signature({crossing}:{crossing:CareerFlight}) {
   const hover = useRef(false);
   const yaw = useRef(0);
   const calm = useMemo(()=>prefersReducedMotion(), []);
-  const materials = useMemo(()=>word.letters.map(({x})=>new THREE.ShaderMaterial({
-    vertexShader:metalVertex,fragmentShader:metalFragment,
-    uniforms:{seconds:{value:0},sweep:{value:-6},offset:{value:x-word.width/2}}
-  })),[]);
+  const grain = useGrain();
+  const finish = useMemo(()=>{
+    const time = new THREE.Uniform(0), sweep = new THREE.Uniform(-6);
+    const letters = word.letters.map(({x})=>signatureMetal(grain,x-word.width/2,time,sweep));
+    const sleeve = signatureMetal(grain,word.lensX,time,sweep);
+    return { letters, sleeve, update(seconds:number, position:number){
+      time.value = seconds;
+      sweep.value = position;
+    }};
+  },[grain]);
+  useEffect(()=>()=>{
+    finish.letters.forEach(m=>m.dispose());
+    finish.sleeve.dispose();
+  },[finish]);
   const size = useThree(s => s.size);
   const aspect = size.width / size.height;
   const scale = Math.min(1.49, 7.08 * aspect * (.74 + .14 * (1-smooth((aspect-.7)/.72))) / word.width);
@@ -167,21 +176,16 @@ export default function Signature({crossing}:{crossing:CareerFlight}) {
     yaw.current=THREE.MathUtils.damp(yaw.current,pointerRef.current.x*.058,6,dt);
     group.rotation.y = calm ? 0 : yaw.current*tilt;
     lens.current.rotation.z = calm ? 0 : time * .22 + align * 1.6;
+    const sweep = calm ? 9 : opening < 1.99
+      ? -5.9 + opening * 6.3
+      : 7.2 - 14.4 * smooth((Math.max(0,since-2)%16)/9.5);
+    finish.update(calm ? 0 : time, sweep);
     group.children.forEach((letter, index)=>{
       const elapsed = THREE.MathUtils.clamp((opening - .068 * index) / 1.18,0,1);
       const settle = 1 - (1-elapsed)**3;
       letter.rotation.x = (1-settle) * -.94;
       letter.rotation.y = (1-settle) * (.68 - index*.2);
       letter.position.z = (1-settle) * (3.9 - index * .27);
-      if (index < materials.length) {
-        const uniforms = materials[index].uniforms;
-        uniforms.seconds.value = calm ? 0 : time;
-        // The first sweep follows the letters. A slower reflection tracks
-        // the orbital sunrise between dives.
-        uniforms.sweep.value = calm ? 9 : opening < 1.99
-          ? -5.9 + opening * 6.3
-          : 7.2 - 14.4 * smooth((Math.max(0,since-2)%16)/9.5);
-      }
     });
     if (calm || p <= 0) return;
     const travel = smooth((p - .008) / .058);
@@ -217,10 +221,10 @@ export default function Signature({crossing}:{crossing:CareerFlight}) {
   return <>
   <group ref={root}>
     {word.letters.map(({geometry,x},index)=>
-      <mesh key={index} geometry={geometry} material={materials[index]} position={[x-word.width/2,0,0]}/>
+      <mesh key={index} geometry={geometry} material={finish.letters[index]} position={[x-word.width/2,0,0]}/>
     )}
     <group ref={lens} position={[word.lensX,0,0]}>
-      <Lens hover={hover}/>
+      <Lens hover={hover} metal={finish.sleeve}/>
       <mesh position={[0,0,.12]}
         onPointerOver={() => { hover.current = true; }}
         onPointerOut={() => { hover.current = false; }}
