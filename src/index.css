@@ -2954,7 +2954,13 @@ html[data-loader="on"] body { overflow: hidden; }
 .form-hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .cursor-trail { display: none; } .scroll-ring { transition: none; } }
 
-@media (max-width: 900px) { .sound-toggle { display: none; } }
+@media (max-width: 900px) {
+  .sound-toggle { width: 40px; height: 40px; flex-shrink: 0; }
+}
+@media (max-width: 365px) {
+  .site-header .site-header__inner { padding-inline: .6rem; gap: .6rem; }
+  .site-header .site-header__actions .nav-link--cv { padding-inline: .55rem; white-space: nowrap; }
+}
 
 /* Round 16b: section title assemble */
 .is-asm .asm-w { display: inline-block; white-space: nowrap; }

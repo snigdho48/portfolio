@@ -3,6 +3,7 @@ import { atmosphereScale, atmosphereShader, makeAtmosphere } from "./atmosphere"
 import { eclipseShader } from "./eclipse";
 import { fx } from "./scrollFx";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
+import earthTexture from "@/assets/earth.ktx2?inline";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
@@ -321,7 +322,7 @@ function makeNoise() {
 
 export default function OrbitSky({project}:{project?:{index:number;accent:string}}){
   const renderer = useThree(s=>s.gl);
-  const earth = useLoader(KTX2Loader, "/orbit/earth.ktx2", loader => {
+  const earth = useLoader(KTX2Loader, earthTexture, loader => {
     // r187 resolves the matching Basis worker and WASM from the Three.js package.
     loader.setWorkerLimit(1).detectSupport(renderer);
   });

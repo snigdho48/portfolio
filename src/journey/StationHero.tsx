@@ -1,4 +1,5 @@
 import { siteConfig } from "@/data/portfolio";
+import { spinEarth } from "@/utils/sfx";
 import { useJourneyProgress } from "./JourneyProgressContext";
 import { scrollNav } from "./scrollNav";
 import { RiArrowDownLine, RiPlayFill, RiMapPin2Line } from "react-icons/ri";
@@ -35,6 +36,7 @@ export default function StationHero() {
           const dt = Math.max(8, e.timeStamp - earth.movedAt);
           earth.turns += dx;
           earth.speed = Math.max(-.25, Math.min(.25, .55 * earth.speed + .45 * dx * 1000 / dt));
+          spinEarth(earth.speed);
           earth.movedAt = e.timeStamp;
           earth.x = e.clientX;
         }}

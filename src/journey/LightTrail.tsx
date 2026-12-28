@@ -95,7 +95,8 @@ export default function LightTrail({path,crossing}:{path:Departure;crossing:Care
     const contact = p>.801 && p<.978;
     const downlink = p>.963 && p<.995;
     g.visible = downlink || contact || about || skills || career || (p>.001 && p<.184);
-    const speed = Math.abs(audio.current.p-p)/Math.max(.001,dt);
+    const travel = p - audio.current.p;
+    const speed = Math.abs(travel)/Math.max(.001,dt);
     audio.current.p=p;
     if (!g.visible) {
       if(audio.current.active) trackSignal(0,0);
@@ -223,7 +224,7 @@ export default function LightTrail({path,crossing}:{path:Departure;crossing:Care
       sun.vanishX = focus.x * aspect * guide * .42;
       sun.vanishY = focus.y * guide * .42;
     }
-    if(speed>0 || audio.current.active) trackSignal(focus.x, speed*7);
+    if(speed>0 || audio.current.active) trackSignal(focus.x, speed*7, p, Math.sign(travel));
     audio.current.active=speed>0;
     if(fx.skipped)return;
     const ribbonScale = tilt**.3;

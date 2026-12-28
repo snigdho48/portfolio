@@ -1,52 +1,41 @@
 import { useEffect, useState } from "react";
-import {
-  isSoundOn,
-  setSound,
-  startSound,
-  storedPreference,
-  subscribeSound,
-  tick,
-  whoosh,
-} from "@/utils/sfx";
+import { isSoundOn, press, select, setSound, spinModel, startSound, storedPreference, subscribeSound } from "@/utils/sfx";
 import { WORK_EVENT } from "@/journey/workScroll";
-import { EXP_EVENT } from "@/journey/expScroll";
+import { EXP_EVENT, ROTATE_MODEL_EVENT } from "@/journey/expScroll";
 
-/** Nav mute/unmute. Sound is OFF until the visitor opts in; a remembered "on" resumes on the next gesture. */
 export default function SoundToggle() {
-  const [on, setOn] = useState(storedPreference());
+  const [on, setOn] = useState(() => isSoundOn() || storedPreference());
 
   useEffect(() => {
     const unsub = subscribeSound(() => setOn(isSoundOn()));
-    let resume: (() => void) | undefined;
+    const events = new AbortController();
+    const { signal } = events;
+    const isToggle = (e: Event) => e.target instanceof Element && !!e.target.closest(".sound-toggle");
     if (storedPreference() && !isSoundOn()) {
-      resume = () => {
-        window.removeEventListener("pointerdown", resume!);
-        window.removeEventListener("keydown", resume!);
-        if (storedPreference()) startSound();
+      const unlock = (e: Event) => {
+        if (e.type === "pointerdown" && (e as PointerEvent).pointerType !== "mouse") return;
+        if (!isToggle(e) && storedPreference()) startSound();
+        window.removeEventListener("pointerdown", unlock);
+        window.removeEventListener("pointerup", unlock);
+        window.removeEventListener("keydown", unlock);
       };
-      window.addEventListener("pointerdown", resume);
-      window.addEventListener("keydown", resume);
+      window.addEventListener("pointerdown", unlock, { signal });
+      window.addEventListener("pointerup", unlock, { signal });
+      window.addEventListener("keydown", unlock, { signal });
     }
-    const onStation = () => whoosh(1);
-    const onIndex = () => tick(1.25);
-    const onDown = (e: PointerEvent) => {
-      if ((e.target as HTMLElement | null)?.closest?.("a, button, [role='button']")) tick(1);
-    };
-    window.addEventListener("journey-station", onStation);
-    window.addEventListener(WORK_EVENT, onIndex);
-    window.addEventListener(EXP_EVENT, onIndex);
-    window.addEventListener("pointerdown", onDown, { passive: true });
-    return () => {
-      unsub();
-      if (resume) {
-        window.removeEventListener("pointerdown", resume);
-        window.removeEventListener("keydown", resume);
-      }
-      window.removeEventListener("journey-station", onStation);
-      window.removeEventListener(WORK_EVENT, onIndex);
-      window.removeEventListener(EXP_EVENT, onIndex);
-      window.removeEventListener("pointerdown", onDown);
-    };
+    function cue(kind: "work" | "role" | "model") {
+      return (e: Event) => select(kind, (e as CustomEvent<number>).detail);
+    }
+    window.addEventListener(WORK_EVENT, cue("work"), { signal });
+    window.addEventListener(EXP_EVENT, cue("role"), { signal });
+    window.addEventListener(ROTATE_MODEL_EVENT, cue("model"), { signal });
+    window.addEventListener("career-drag", e => {
+      spinModel((e as CustomEvent<{ radians: number }>).detail.radians);
+    }, { signal });
+    window.addEventListener("click", e => {
+      if (!isToggle(e) && e.target instanceof Element && e.target.closest("a, button, [role='button']")) press();
+    }, { signal });
+    return () => { unsub(); events.abort(); };
   }, []);
 
   return (
@@ -55,8 +44,8 @@ export default function SoundToggle() {
       className={`sound-toggle${on ? " is-on" : ""}`}
       aria-pressed={on}
       aria-label={on ? "Mute sound" : "Unmute sound"}
-      title={on ? "Sound on - click to mute" : "Sound off - click to enable ambient audio"}
-      onClick={() => setSound(!isSoundOn())}
+      title={on ? "Sound on - click to mute" : "Sound off - click to enable interactive sound"}
+      onClick={() => setSound(!on)}
     >
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
         <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />

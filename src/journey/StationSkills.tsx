@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { projects, skillGroups } from "@/data/portfolio";
 import { skillsTip } from "./skillsTip";
 import { skillsFocus } from "./skillsFocus";
+import { select as playSelection } from "@/utils/sfx";
 
 const groups = [
   { title: "Architecture", story: "I designed the campaign APIs and data models behind Braincount’s reporting.", project: "braincount" },
@@ -20,6 +21,7 @@ export default function StationSkills() {
   useEffect(() => {
     function select(event: Event) {
       const tile = (event as CustomEvent<number>).detail;
+      playSelection("skill", tile);
       setIndex(tileGroups[tile] ?? 1);
     }
     window.addEventListener("skill:select",select);
@@ -31,7 +33,9 @@ export default function StationSkills() {
   const project = projects.find(p => p.slug === group.project);
   function move(direction:number) {
     skillsFocus.idx = -1;
-    setIndex((index + direction + groups.length) % groups.length);
+    const next = (index + direction + groups.length) % groups.length;
+    playSelection("skill", next);
+    setIndex(next);
   }
 
   return (

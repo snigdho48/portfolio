@@ -1,4 +1,5 @@
 import { cameraPressure, displayInterval, flightInterval, trackCamera } from "./motion";
+import { arrive } from "@/utils/sfx";
 import { scrollNav } from "./scrollNav";
 import { skillsFocus } from "./skillsFocus";
 import { useEffect, useRef } from "react";
@@ -124,6 +125,11 @@ export default function CameraRig({crossing}:{crossing:CareerFlight}) {
     else if (reduced.current) progressRef.current = Math.round(target * 5) / 5;
     else progressRef.current=trackCamera(progressRef.current,from,target,momentum,delta,pressure.current);
 
+    // Play the arrival when the camera reaches each station, after scroll damping.
+    if (moving || prev === null) {
+      const near = Math.round(progressRef.current * 5);
+      if (Math.abs(progressRef.current - near / 5) < .012) arrive(near);
+    }
     const scrollRate=Math.abs(progressRef.current-fx.last)/Math.max(.001,delta);
     fx.travel=cutting || reduced.current ? 0 : THREE.MathUtils.damp(fx.travel,Math.min(1,scrollRate*8.5),scrollRate>.02?18:10,delta);
     fx.last=progressRef.current;

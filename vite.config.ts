@@ -36,6 +36,7 @@ body{margin:0;min-height:100vh;font-family:"IBM Plex Sans","Segoe UI",system-ui,
 }
 
 export default defineConfig({
+  assetsInclude: ["**/*.ktx2"],
   // Keep the loader's import.meta.url next to its bundled Basis worker in dev.
   // Prebundling otherwise resolves both asset URLs against node_modules/.vite/.
   optimizeDeps: { exclude: ["three/examples/jsm/loaders/KTX2Loader.js"] },
@@ -62,6 +63,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          // Keep the original compressed texture in one cacheable module.
+          // No standalone binary request for a download manager to intercept.
+          if (id.endsWith("/earth.ktx2?inline")) return "planet-map";
           if (id.includes("node_modules")) {
             if (id.includes("three") || id.includes("@react-three") || id.includes("postprocessing")) {
               return "three";
